@@ -320,7 +320,9 @@ public class CustomImGuiImplB3D implements CustomImGuiRenderer {
                     clipMinY = Math.max(clipMinY, 0);
                     clipMaxY = Math.min(clipMaxY, fbHeight);
 
-                    if (clipMaxX < clipMinX || clipMaxY < clipMinY) {
+                    // Empty clip rects (e.g. a window squeezed to zero height) draw nothing, and an empty scissor
+                    // is an error in Blaze3D, so skip them
+                    if (clipMaxX <= clipMinX || clipMaxY <= clipMinY) {
                         continue;
                     }
 
