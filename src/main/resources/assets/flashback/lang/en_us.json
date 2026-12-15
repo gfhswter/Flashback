@@ -541,5 +541,15 @@
   "flashback.path_editor.status_rotate": "Rotating %d keyframes, axis: %s, angle: %s°",
   "flashback.path_editor.hint_modal": "X/Y/Z: axis · Ctrl: snap · Left click/Enter: confirm · Right click/Esc: cancel",
   "flashback.path_editor.hint_axis_drag": "Release to confirm · Ctrl: snap · Right click/Esc: cancel",
-  "flashback.path_editor.rotated_n": "Rotated %d keyframes"
+  "flashback.path_editor.rotated_n": "Rotated %d keyframes",
+  "flashback.keyframe.spectate": "Spectate",
+  "flashback.spectate_keyframe.add": "Spectate keyframe:",
+  "flashback.spectate_keyframe.first_person": "1st person",
+  "flashback.spectate_keyframe.third_person": "3rd person",
+  "flashback.spectate_keyframe.target": "Spectating: %s",
+  "flashback.spectate_keyframe.distance": "Distance",
+  "flashback.spectate_keyframe.yaw_offset": "Angle around",
+  "flashback.spectate_keyframe.pitch": "Angle from above",
+  "flashback.spectate_keyframe.added_first": "Spectating %s in 1st person from tick %d",
+  "flashback.spectate_keyframe.added_third": "Spectating %s in 3rd person from tick %d"
 }

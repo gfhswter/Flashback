@@ -494,5 +494,15 @@
   "flashback.path_editor.status_rotate": "Obracanie %d keyframe'ów, oś: %s, kąt: %s°",
   "flashback.path_editor.hint_modal": "X/Y/Z: oś · Ctrl: przyciąganie · Lewy klik/Enter: zatwierdź · Prawy klik/Esc: anuluj",
   "flashback.path_editor.hint_axis_drag": "Puść, żeby zatwierdzić · Ctrl: przyciąganie · Prawy klik/Esc: anuluj",
-  "flashback.path_editor.rotated_n": "Obrócono %d keyframe'ów"
+  "flashback.path_editor.rotated_n": "Obrócono %d keyframe'ów",
+  "flashback.keyframe.spectate": "Spectate",
+  "flashback.spectate_keyframe.add": "Keyframe spectate:",
+  "flashback.spectate_keyframe.first_person": "1. osoba",
+  "flashback.spectate_keyframe.third_person": "3. osoba",
+  "flashback.spectate_keyframe.target": "Obserwowany: %s",
+  "flashback.spectate_keyframe.distance": "Odległość",
+  "flashback.spectate_keyframe.yaw_offset": "Kąt dookoła",
+  "flashback.spectate_keyframe.pitch": "Kąt z góry",
+  "flashback.spectate_keyframe.added_first": "Spectate %s w 1. osobie od ticku %d",
+  "flashback.spectate_keyframe.added_third": "Spectate %s w 3. osobie od ticku %d"
 }

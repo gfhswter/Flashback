@@ -18,7 +18,7 @@ import java.util.Set;
 public record MinecraftKeyframeHandler(Minecraft minecraft, boolean renderCameraOnly) implements KeyframeHandler {
 
     private static final Set<Class<? extends KeyframeChange>> supportedChanges = Set.of(
-            KeyframeChangeCameraPosition.class, KeyframeChangeCameraPositionOrbit.class, KeyframeChangeTrackEntity.class,
+            KeyframeChangeCameraPosition.class, KeyframeChangeCameraPositionOrbit.class, KeyframeChangeTrackEntity.class, KeyframeChangeSpectate.class,
             KeyframeChangeFov.class, KeyframeChangeTimeOfDay.class, KeyframeChangeCameraShake.class
     );
 
@@ -42,6 +42,8 @@ public record MinecraftKeyframeHandler(Minecraft minecraft, boolean renderCamera
             return;
         }
 
+        com.moulberry.flashback.visuals.SpectateCamera.setHiddenInMainView(null);
+
         LocalPlayer player = this.minecraft.player;
         if (player != null) {
             if (this.minecraft.getCameraEntity() != this.minecraft.player) {
@@ -63,6 +65,13 @@ public record MinecraftKeyframeHandler(Minecraft minecraft, boolean renderCamera
             }
 
             player.setDeltaMovement(Vec3.ZERO);
+        }
+    }
+
+    @Override
+    public void applyHiddenCameraEntity(java.util.UUID entity) {
+        if (!this.renderCameraOnly) {
+            com.moulberry.flashback.visuals.SpectateCamera.setHiddenInMainView(entity);
         }
     }
 

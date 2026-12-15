@@ -86,6 +86,7 @@ public class DualCamera {
 
         float tick = replayServer.replayPaused ? TimelineWindow.getCursorTick() : (float) replayServer.getPartialReplayTick();
         editorState.applyKeyframes(capture, tick);
+        com.moulberry.flashback.visuals.SpectateCamera.setHiddenInRenderView(capture.hiddenEntity);
         return capture.position != null;
     }
 
@@ -221,12 +222,13 @@ public class DualCamera {
     private static class RenderCameraCapture implements KeyframeHandler {
         private static final Set<Class<? extends KeyframeChange>> SUPPORTED = Set.of(
             KeyframeChangeCameraPosition.class, KeyframeChangeCameraPositionOrbit.class, KeyframeChangeTrackEntity.class,
-            KeyframeChangeFov.class, KeyframeChangeCameraShake.class
+            KeyframeChangeFov.class, KeyframeChangeCameraShake.class, com.moulberry.flashback.keyframe.change.KeyframeChangeSpectate.class
         );
 
         Vector3d position;
         double yaw, pitch, roll;
         Float fov;
+        java.util.UUID hiddenEntity;
         boolean hasShake;
         float shakeXFrequency, shakeXAmplitude, shakeYFrequency, shakeYAmplitude;
 
@@ -234,6 +236,7 @@ public class DualCamera {
             this.position = null;
             this.yaw = this.pitch = this.roll = 0;
             this.fov = null;
+            this.hiddenEntity = null;
             this.hasShake = false;
         }
 
@@ -259,6 +262,12 @@ public class DualCamera {
             this.yaw = yaw;
             this.pitch = pitch;
             this.roll = roll;
+            this.hiddenEntity = null;
+        }
+
+        @Override
+        public void applyHiddenCameraEntity(java.util.UUID entity) {
+            this.hiddenEntity = entity;
         }
 
         @Override

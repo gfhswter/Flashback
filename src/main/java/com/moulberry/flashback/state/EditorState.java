@@ -203,13 +203,16 @@ public class EditorState {
     public boolean isEntityHidden(Entity entity) {
         if (this.hideAllSpectators && entity instanceof Player player && player.gameMode() == GameType.SPECTATOR) {
             return true;
+        } else if (com.moulberry.flashback.visuals.SpectateCamera.isHidden(entity)) {
+            // Flashback 3.0: the entity a first person spectate keyframe is looking out of
+            return true;
         } else {
             return this.hideDuringExport.contains(entity.getUUID());
         }
     }
 
     public boolean maybeHasHiddenEntities() {
-        return this.hideAllSpectators || !this.hideDuringExport.isEmpty();
+        return this.hideAllSpectators || !this.hideDuringExport.isEmpty() || com.moulberry.flashback.visuals.SpectateCamera.hasHiddenEntity();
     }
 
     public void applyKeyframes(KeyframeHandler keyframeHandler, float tick) {
@@ -229,10 +232,46 @@ public class EditorState {
             unlock = true;
         }
         try {
+            // Flashback 3.0: a spectate keyframe holds the camera until the next camera keyframe (and the other way
+            // round), so only the one that started most recently drives the camera
+            Boolean spectateWins = null;
+            if (keyframeHandler.supportsKeyframeChange(com.moulberry.flashback.keyframe.change.KeyframeChangeSpectate.class)) {
+                int spectateTick = Integer.MIN_VALUE;
+                int cameraTick = Integer.MIN_VALUE;
+                int floorTick = (int) Math.floor(tick);
+                for (KeyframeTrack keyframeTrack : this.currentScene().keyframeTracks) {
+                    if (!keyframeTrack.enabled) {
+                        continue;
+                    }
+                    Integer floor = keyframeTrack.keyframesByTick.floorKey(floorTick);
+                    if (floor == null) {
+                        continue;
+                    }
+                    if (keyframeTrack.keyframeType == com.moulberry.flashback.keyframe.types.SpectateKeyframeType.INSTANCE) {
+                        spectateTick = Math.max(spectateTick, floor);
+                    } else if (isCameraPositionChange(keyframeTrack.keyframeType.keyframeChangeType())) {
+                        cameraTick = Math.max(cameraTick, floor);
+                    }
+                }
+                if (spectateTick != Integer.MIN_VALUE) {
+                    spectateWins = spectateTick >= cameraTick;
+                }
+            }
+
             for (KeyframeTrack keyframeTrack : this.currentScene().keyframeTracks) {
                 // Ignore lines that are disabled
                 if (!keyframeTrack.enabled) {
                     continue;
+                }
+
+                if (spectateWins != null) {
+                    boolean isSpectate = keyframeTrack.keyframeType == com.moulberry.flashback.keyframe.types.SpectateKeyframeType.INSTANCE;
+                    if (isSpectate && !spectateWins) {
+                        continue;
+                    }
+                    if (!isSpectate && spectateWins && isCameraPositionChange(keyframeTrack.keyframeType.keyframeChangeType())) {
+                        continue;
+                    }
                 }
 
                 Class<? extends KeyframeChange> keyframeChangeType = keyframeTrack.keyframeType.keyframeChangeType();
@@ -291,6 +330,12 @@ public class EditorState {
                 this.sceneLock.unlock(stamp);
             }
         }
+    }
+
+    private static boolean isCameraPositionChange(Class<? extends KeyframeChange> clazz) {
+        return clazz == com.moulberry.flashback.keyframe.change.KeyframeChangeCameraPosition.class
+            || clazz == com.moulberry.flashback.keyframe.change.KeyframeChangeCameraPositionOrbit.class
+            || clazz == com.moulberry.flashback.keyframe.change.KeyframeChangeTrackEntity.class;
     }
 
     private void updateRealtimeMappingsIfNeeded() {

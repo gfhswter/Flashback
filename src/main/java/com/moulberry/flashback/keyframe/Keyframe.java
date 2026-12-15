@@ -108,6 +108,7 @@ public abstract class Keyframe {
                 case "camera_shake" -> context.deserialize(json, CameraShakeKeyframe.class);
                 case "block_override" -> context.deserialize(json, BlockOverrideKeyframe.class);
                 case "audio" -> context.deserialize(json, AudioKeyframe.class);
+                case "spectate" -> context.deserialize(json, SpectateKeyframe.class);
                 default -> throw new IllegalStateException("Unknown keyframe type: " + type);
             };
             keyframe.interpolationType(context.deserialize(jsonObject.get("interpolation_type"), InterpolationType.class));
@@ -153,6 +154,10 @@ public abstract class Keyframe {
                 case AudioKeyframe audioKeyframe -> {
                     jsonObject = (JsonObject) context.serialize(audioKeyframe);
                     jsonObject.addProperty("type", "audio");
+                }
+                case SpectateKeyframe spectateKeyframe -> {
+                    jsonObject = (JsonObject) context.serialize(spectateKeyframe);
+                    jsonObject.addProperty("type", "spectate");
                 }
                 default -> throw new IllegalStateException("Unknown keyframe type: " + src.getClass());
             }

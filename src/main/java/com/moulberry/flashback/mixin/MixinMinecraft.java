@@ -406,6 +406,7 @@ public abstract class MixinMinecraft extends ReentrantBlockableEventLoop<Runnabl
 
             try {
                 EditorState editorState = EditorStateManager.get(replayServer.getMetadata().replayIdentifier);
+                com.moulberry.flashback.visuals.SpectateCamera.setHiddenInMainView(null);
                 editorState.applyKeyframes(new MinecraftKeyframeHandler((Minecraft) (Object) this, DualCamera.isActive()), (float) replayServer.getPartialReplayTick());
             } finally {
                 if (!paused) {

@@ -399,6 +399,7 @@ public class ExportJob {
                 FlashbackAudioManager.startHandling();
             }
             try {
+                com.moulberry.flashback.visuals.SpectateCamera.setHiddenInMainView(null);
                 KeyframeHandler keyframeHandler = new MinecraftKeyframeHandler(mc);
                 this.settings.editorState().applyKeyframes(keyframeHandler, (float)(this.settings.startTick() + currentTickDouble));
             } finally {

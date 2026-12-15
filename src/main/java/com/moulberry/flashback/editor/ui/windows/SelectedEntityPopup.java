@@ -85,6 +85,21 @@ public class SelectedEntityPopup {
             ReplayUI.setInfoOverlay("Copied '" + entity.getUUID() + "'");
             ImGui.closeCurrentPopup();
         }
+
+        // Flashback 3.0: spectate this entity from the timeline cursor on (until the next camera/spectate keyframe)
+        if (entity != Minecraft.getInstance().player) {
+            ImGui.textUnformatted(I18n.get("flashback.spectate_keyframe.add"));
+            ImGui.sameLine();
+            if (ImGui.button(I18n.get("flashback.spectate_keyframe.first_person") + "##SpectateKeyframe1st")) {
+                com.moulberry.flashback.visuals.SpectateCamera.insertKeyframe(entity, false);
+                ImGui.closeCurrentPopup();
+            }
+            ImGui.sameLine();
+            if (ImGui.button(I18n.get("flashback.spectate_keyframe.third_person") + "##SpectateKeyframe3rd")) {
+                com.moulberry.flashback.visuals.SpectateCamera.insertKeyframe(entity, true);
+                ImGui.closeCurrentPopup();
+            }
+        }
         if (uuid.equals(editorState.audioSourceEntity)) {
             if (ImGui.button(I18n.get("flashback.unset_audio_source"))) {
                 editorState.audioSourceEntity = null;
