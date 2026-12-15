@@ -221,3 +221,30 @@ tasks.register("mergeShadowWithIncludes", Jar) {
     }
 }
 project.assemble.dependsOn(mergeShadowWithIncludes)
+
+// Flashback 3.0: after every build, put the finished mod into the Prism test instance "26.2 Flashback 3.0"
+// (replacing any older Flashback jar there), so the game always runs the newest build.
+// Skipped when that instance doesn't exist (e.g. on another machine).
+tasks.register("deployToPrism") {
+    dependsOn(mergeShadowWithIncludes)
+    var mergedJar = project.tasks.mergeShadowWithIncludes.archiveFile
+    var mainJar = project.tasks.jar.archiveFile
+    var modVersion = project.version
+    var mcVersion = project.minecraft_version
+    doLast {
+        String appData = System.getenv("APPDATA")
+        if (appData == null) return
+        File modsDir = new File(appData, "PrismLauncher/instances/26.2 Flashback 3.0/minecraft/mods")
+        if (!modsDir.isDirectory()) {
+            logger.lifecycle("deployToPrism: no Prism instance at ${modsDir}, skipping")
+            return
+        }
+        // The merge task renames merged-*.jar to the main jar name on systems where that works
+        File source = mergedJar.get().asFile.exists() ? mergedJar.get().asFile : mainJar.get().asFile
+        modsDir.listFiles().findAll { it.name.toLowerCase().startsWith("flashback") && it.name.endsWith(".jar") }.each { it.delete() }
+        File target = new File(modsDir, "Flashback-${modVersion}-for-MC${mcVersion}.jar")
+        java.nio.file.Files.copy(source.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        logger.lifecycle("deployToPrism: copied ${source.name} -> ${target}")
+    }
+}
+project.build.finalizedBy(deployToPrism)
