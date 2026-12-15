@@ -42,7 +42,7 @@ public class WorldRenderHook {
 
     public static void renderHook(PoseStack poseStack, CameraRenderState camera) {
         ReplayServer replayServer = Flashback.getReplayServer();
-        if (replayServer == null || Flashback.isExporting() || !ReplayUI.isActive()) {
+        if (replayServer == null || Flashback.isExporting() || !ReplayUI.isActive() || com.moulberry.flashback.editor.ui.DualCamera.isRenderingSecondary()) {
             return;
         }
 

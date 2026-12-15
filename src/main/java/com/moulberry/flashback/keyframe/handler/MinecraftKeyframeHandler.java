@@ -10,12 +10,21 @@ import org.joml.Vector3d;
 
 import java.util.Set;
 
-public record MinecraftKeyframeHandler(Minecraft minecraft) implements KeyframeHandler {
+/**
+ * @param renderCameraOnly when true (dual camera mode), keyframes that belong to the render camera
+ *                         (position, FOV, shake) are NOT applied to the free camera. The render camera
+ *                         reads them itself, see {@link com.moulberry.flashback.editor.ui.DualCamera}.
+ */
+public record MinecraftKeyframeHandler(Minecraft minecraft, boolean renderCameraOnly) implements KeyframeHandler {
 
     private static final Set<Class<? extends KeyframeChange>> supportedChanges = Set.of(
             KeyframeChangeCameraPosition.class, KeyframeChangeCameraPositionOrbit.class, KeyframeChangeTrackEntity.class,
             KeyframeChangeFov.class, KeyframeChangeTimeOfDay.class, KeyframeChangeCameraShake.class
     );
+
+    public MinecraftKeyframeHandler(Minecraft minecraft) {
+        this(minecraft, false);
+    }
 
     @Override
     public Minecraft getMinecraft() {
@@ -29,6 +38,10 @@ public record MinecraftKeyframeHandler(Minecraft minecraft) implements KeyframeH
 
     @Override
     public void applyCameraPosition(Vector3d position, double yaw, double pitch, double roll) {
+        if (this.renderCameraOnly) {
+            return;
+        }
+
         LocalPlayer player = this.minecraft.player;
         if (player != null) {
             if (this.minecraft.getCameraEntity() != this.minecraft.player) {
@@ -55,6 +68,10 @@ public record MinecraftKeyframeHandler(Minecraft minecraft) implements KeyframeH
 
     @Override
     public void applyFov(float fov) {
+        if (this.renderCameraOnly) {
+            return;
+        }
+
         EditorState editorState = EditorStateManager.getCurrent();
         if (editorState != null) {
             editorState.replayVisuals.setFov(fov);
@@ -71,6 +88,10 @@ public record MinecraftKeyframeHandler(Minecraft minecraft) implements KeyframeH
 
     @Override
     public void applyCameraShake(float frequencyX, float amplitudeX, float frequencyY, float amplitudeY) {
+        if (this.renderCameraOnly) {
+            return;
+        }
+
         EditorState editorState = EditorStateManager.getCurrent();
         if (editorState != null) {
             editorState.replayVisuals.setCameraShake(frequencyX, amplitudeX, frequencyY, amplitudeY);

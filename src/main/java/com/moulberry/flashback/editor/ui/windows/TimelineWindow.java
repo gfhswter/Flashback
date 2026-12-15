@@ -15,6 +15,8 @@ import com.moulberry.flashback.keyframe.handler.MinecraftKeyframeHandler;
 import com.moulberry.flashback.keyframe.impl.CameraOrbitKeyframe;
 import com.moulberry.flashback.keyframe.types.CameraKeyframeType;
 import com.moulberry.flashback.keyframe.types.TimelapseKeyframeType;
+import com.moulberry.flashback.keyframe.types.FOVKeyframeType;
+import com.moulberry.flashback.keyframe.impl.FOVKeyframe;
 import com.moulberry.flashback.record.ReplayMarker;
 import com.moulberry.flashback.state.EditorScene;
 import com.moulberry.flashback.state.EditorSceneHistoryAction;
@@ -135,6 +137,8 @@ public class TimelineWindow {
 
     private static final List<SelectedKeyframes> selectedKeyframesList = new ArrayList<>();
     private static int editingKeyframeTrack = 0;
+    // Flashback 3.0: the track the quick keyframe key (~) inserts into
+    private static int selectedTrackIndex = -1;
     private static int editingKeyframeTick = 0;
 
     private static int createKeyframeAtTick = 0;
@@ -933,6 +937,10 @@ public class TimelineWindow {
             editorState.markDirty();
         }
 
+        if (Keybinds.QUICK_KEYFRAME.isPressed(false)) {
+            insertQuickKeyframe();
+        }
+
         if (Keybinds.ADD_CAMERA.isPressed(false)) {
             ReplayUI.setInfoOverlayShort("Added camera keyframe at tick " + cursorTicks);
 
@@ -1248,6 +1256,7 @@ public class TimelineWindow {
                     }
 
                     selectedKeyframesList.removeIf(k -> !k.checkValid(editorScene));
+                    selectedTrackIndex = trackIndex;
 
                     if (!deselectedClicked) {
                         if (leftClicked) {
@@ -1314,6 +1323,147 @@ public class TimelineWindow {
         }
     }
 
+    private static void applyEditToSelected(Keyframe editingKeyframe, java.util.function.Consumer<Keyframe> updateFunction) {
+        upgradeToSceneWrite();
+
+        List<EditorSceneHistoryAction> undo = new ArrayList<>();
+        List<EditorSceneHistoryAction> redo = new ArrayList<>();
+
+        int modified = 0;
+
+        for (SelectedKeyframes selectedKeyframes : selectedKeyframesList) {
+            KeyframeTrack track = editorScene.keyframeTracks.get(selectedKeyframes.trackIndex());
+            for (int tick : selectedKeyframes.keyframeTicks()) {
+                Keyframe keyframe = track.keyframesByTick.get(tick);
+                if (keyframe.getClass() == editingKeyframe.getClass()) {
+                    modified += 1;
+
+                    undo.add(new EditorSceneHistoryAction.SetKeyframe(track.keyframeType, selectedKeyframes.trackIndex(), tick, keyframe.copy()));
+                    updateFunction.accept(keyframe);
+                    redo.add(new EditorSceneHistoryAction.SetKeyframe(track.keyframeType, selectedKeyframes.trackIndex(), tick, keyframe.copy()));
+                }
+            }
+        }
+
+        if (modified > 0) {
+            editorScene.push(new EditorSceneHistoryEntry(undo, redo, I18n.get("flashback.modified_n_keyframes", modified)));
+            editorState.markDirty();
+        }
+    }
+
+    /**
+     * Flashback 3.0: quick inline editor for the keyframe(s) selected on the timeline. Drawn by the Render window,
+     * so a single left click on a keyframe is enough to change its value (e.g. FOV), no popup needed.
+     */
+    public static void renderQuickEditor() {
+        ReplayServer replayServer = Flashback.getReplayServer();
+        if (replayServer == null) {
+            return;
+        }
+
+        editorState = EditorStateManager.get(replayServer.getMetadata().replayIdentifier);
+        editorSceneStamp = editorState.acquireRead();
+        editorSceneStampIsWrite = false;
+        try {
+            editorScene = editorState.getCurrentScene(editorSceneStamp);
+            renderQuickEditorInner();
+        } finally {
+            editorState.release(editorSceneStamp);
+            editorSceneStamp = 0L;
+            editorSceneStampIsWrite = false;
+            editorScene = null;
+        }
+    }
+
+    private static void renderQuickEditorInner() {
+        selectedKeyframesList.removeIf(k -> !k.checkValid(editorScene));
+
+        if (selectedTrackIndex >= 0 && selectedTrackIndex < editorScene.keyframeTracks.size()) {
+            KeyframeTrack selectedTrack = editorScene.keyframeTracks.get(selectedTrackIndex);
+            String name = selectedTrack.customName != null ? selectedTrack.customName : selectedTrack.keyframeType.name();
+            ImGui.textDisabled(I18n.get("flashback.dual_camera.selected_track", name));
+        } else {
+            ImGui.textDisabled(I18n.get("flashback.dual_camera.no_selected_track"));
+        }
+
+        if (selectedKeyframesList.isEmpty()) {
+            ImGui.textDisabled(I18n.get("flashback.dual_camera.click_keyframe"));
+            return;
+        }
+
+        SelectedKeyframes first = selectedKeyframesList.getFirst();
+        int tick = first.keyframeTicks().iterator().nextInt();
+        KeyframeTrack track = editorScene.keyframeTracks.get(first.trackIndex());
+        Keyframe keyframe = track.keyframesByTick.get(tick);
+        if (keyframe == null) {
+            return;
+        }
+
+        int count = 0;
+        for (SelectedKeyframes selectedKeyframes : selectedKeyframesList) {
+            count += selectedKeyframes.keyframeTicks().size();
+        }
+
+        String icon = keyframe.keyframeType().icon();
+        String title = (icon != null ? icon + " " : "") + keyframe.keyframeType().name();
+        if (count > 1) {
+            ImGui.textUnformatted(I18n.get("flashback.dual_camera.editing_n", title, count));
+        } else {
+            ImGui.textUnformatted(I18n.get("flashback.dual_camera.editing_at", title, tick));
+        }
+
+        ImGui.pushID("QuickEdit");
+        keyframe.renderEditKeyframe(updateFunction -> applyEditToSelected(keyframe, updateFunction));
+        ImGui.popID();
+    }
+
+    /**
+     * Flashback 3.0: the quick keyframe key (~). Inserts a keyframe on the selected track at the timeline cursor.
+     * Camera tracks take the free camera's position, FOV tracks take the current FOV, other tracks use their
+     * normal creation (popup if they need input). With no track selected it adds a camera keyframe.
+     */
+    private static void insertQuickKeyframe() {
+        if (selectedTrackIndex < 0 || selectedTrackIndex >= editorScene.keyframeTracks.size()) {
+            upgradeToSceneWrite();
+            int trackIndex = findOrCreateCameraTrack();
+            editorScene.setKeyframe(trackIndex, cursorTicks, CameraKeyframeType.INSTANCE.createDirect());
+            editorState.markDirty();
+            lastKeyframeTrackCameraWasAddedTo = editorScene.keyframeTracks.get(trackIndex);
+            selectedTrackIndex = trackIndex;
+            ReplayUI.setInfoOverlayShort(I18n.get("flashback.dual_camera.added_keyframe", CameraKeyframeType.INSTANCE.name(), cursorTicks));
+            return;
+        }
+
+        KeyframeTrack keyframeTrack = editorScene.keyframeTracks.get(selectedTrackIndex);
+        KeyframeType<?> keyframeType = keyframeTrack.keyframeType;
+        if (!keyframeType.canBeCreatedNormally()) {
+            ReplayUI.setInfoOverlayShort(I18n.get("flashback.dual_camera.cant_quick_add", keyframeType.name()));
+            return;
+        }
+
+        if (keyframeType == FOVKeyframeType.INSTANCE) {
+            float fov = Minecraft.getInstance().options.fov().get();
+            if (editorState.replayVisuals.overrideFov) {
+                fov = editorState.replayVisuals.overrideFovAmount;
+            }
+            upgradeToSceneWrite();
+            editorScene.setKeyframe(selectedTrackIndex, cursorTicks, new FOVKeyframe(fov));
+            editorState.markDirty();
+        } else {
+            createNewKeyframe(selectedTrackIndex, cursorTicks, keyframeType, keyframeTrack);
+        }
+
+        // Select the new keyframe so it can be tweaked straight away in the quick editor
+        if (keyframeTrack.keyframesByTick.containsKey(cursorTicks)) {
+            selectedKeyframesList.clear();
+            IntSet intSet = new IntOpenHashSet();
+            intSet.add(cursorTicks);
+            selectedKeyframesList.add(new SelectedKeyframes(keyframeType, selectedTrackIndex, intSet));
+        }
+
+        ReplayUI.setInfoOverlayShort(I18n.get("flashback.dual_camera.added_keyframe", keyframeType.name(), cursorTicks));
+    }
+
     private static void renderKeyframeOptionsPopup(int totalTicks) {
         if (editingKeyframeTrack < 0 || editingKeyframeTick < 0) {
             return;
@@ -1328,33 +1478,7 @@ public class TimelineWindow {
             return;
         }
 
-        editingKeyframe.renderEditKeyframe(updateFunction -> {
-            upgradeToSceneWrite();
-
-            List<EditorSceneHistoryAction> undo = new ArrayList<>();
-            List<EditorSceneHistoryAction> redo = new ArrayList<>();
-
-            int modified = 0;
-
-            for (SelectedKeyframes selectedKeyframes : selectedKeyframesList) {
-                KeyframeTrack track = editorScene.keyframeTracks.get(selectedKeyframes.trackIndex());
-                for (int tick : selectedKeyframes.keyframeTicks()) {
-                    Keyframe keyframe = track.keyframesByTick.get(tick);
-                    if (keyframe.getClass() == editingKeyframe.getClass()) {
-                        modified += 1;
-
-                        undo.add(new EditorSceneHistoryAction.SetKeyframe(track.keyframeType, selectedKeyframes.trackIndex(), tick, keyframe.copy()));
-                        updateFunction.accept(keyframe);
-                        redo.add(new EditorSceneHistoryAction.SetKeyframe(track.keyframeType, selectedKeyframes.trackIndex(), tick, keyframe.copy()));
-                    }
-                }
-            }
-
-            if (modified > 0) {
-                editorScene.push(new EditorSceneHistoryEntry(undo, redo, I18n.get("flashback.modified_n_keyframes", modified)));
-                editorState.markDirty();
-            }
-        });
+        editingKeyframe.renderEditKeyframe(updateFunction -> applyEditToSelected(editingKeyframe, updateFunction));
 
         if (editingKeyframe.keyframeType().allowChangingInterpolationType()) {
             int[] type = new int[]{editingKeyframe.interpolationType().ordinal()};
@@ -1973,6 +2097,13 @@ public class TimelineWindow {
                     }
                 } else {
                     ImGui.textDisabled(nameWithIcon);
+                }
+                if (ImGui.isItemClicked(ImGuiMouseButton.Left)) {
+                    selectedTrackIndex = trackIndex;
+                }
+                if (trackIndex == selectedTrackIndex) {
+                    drawList.addRect(ImGui.getItemRectMinX() - 2, ImGui.getItemRectMinY() - 1,
+                        ImGui.getItemRectMaxX() + 2, ImGui.getItemRectMaxY() + 1, 0xFF00AAFF, 3);
                 }
                 if (ImGui.isItemClicked(ImGuiMouseButton.Left) && ImGui.isMouseDoubleClicked(ImGuiMouseButton.Left)) {
                     keyframeTrack.nameEditField = ImGuiHelper.createResizableImString(name);

@@ -27,6 +27,7 @@ import com.moulberry.flashback.exporting.PerfectFrames;
 import com.moulberry.flashback.playback.ReplayServer;
 import com.moulberry.flashback.ext.MinecraftExt;
 import com.moulberry.flashback.editor.ui.ReplayUI;
+import com.moulberry.flashback.editor.ui.DualCamera;
 import com.moulberry.flashback.visuals.AccurateEntityPositionHandler;
 import it.unimi.dsi.fastutil.floats.FloatUnaryOperator;
 import net.minecraft.client.gui.Gui;
@@ -142,6 +143,12 @@ public abstract class MixinMinecraft extends ReentrantBlockableEventLoop<Runnabl
         } else {
             original.call(instance, commandEncoder, textureView);
         }
+    }
+
+    @Inject(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;update(Lnet/minecraft/client/DeltaTracker;)V"))
+    public void beforeGameRendererUpdate(boolean bl, CallbackInfo ci) {
+        // Flashback 3.0: draw the render camera view before the free camera view
+        DualCamera.renderSecondaryPass((Minecraft) (Object) this, this.deltaTracker);
     }
 
     @Inject(method = "framebufferSizeChanged", at = @At("HEAD"))
@@ -399,7 +406,7 @@ public abstract class MixinMinecraft extends ReentrantBlockableEventLoop<Runnabl
 
             try {
                 EditorState editorState = EditorStateManager.get(replayServer.getMetadata().replayIdentifier);
-                editorState.applyKeyframes(new MinecraftKeyframeHandler((Minecraft) (Object) this), (float) replayServer.getPartialReplayTick());
+                editorState.applyKeyframes(new MinecraftKeyframeHandler((Minecraft) (Object) this, DualCamera.isActive()), (float) replayServer.getPartialReplayTick());
             } finally {
                 if (!paused) {
                     FlashbackAudioManager.finishHandling();

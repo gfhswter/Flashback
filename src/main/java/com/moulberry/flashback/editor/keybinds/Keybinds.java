@@ -36,8 +36,11 @@ public class Keybinds {
     public static final Keybind ROLL_CW = new Keybind("roll_cw", 0, false, false, false, false);
     public static final Keybind ROLL_CCW = new Keybind("roll_ccw", 0, false, false, false, false);
 
+    // Flashback 3.0: insert a keyframe on the selected track at the timeline cursor (key under Escape)
+    public static final Keybind QUICK_KEYFRAME = new Keybind("quick_keyframe", GLFW.GLFW_KEY_GRAVE_ACCENT, false, false, false, false);
+
     public static final List<Keybind> KEYBINDS = List.of(PAUSE, COPY, PASTE, UNDO, REDO, MARK_IN, MARK_OUT, CLEAR_IN, CLEAR_OUT, ZOOM_IN, ZOOM_OUT, ADD_CAMERA,
-        TIMELINE_ZOOM_SCROLL, TIMELINE_MOVE_SCROLL, ROLL_CW, ROLL_CCW);
+        QUICK_KEYFRAME, TIMELINE_ZOOM_SCROLL, TIMELINE_MOVE_SCROLL, ROLL_CW, ROLL_CCW);
 
     public static void updateMapping(Keybind keybind, int old) {
         if (keybind.getKey() == old) return;

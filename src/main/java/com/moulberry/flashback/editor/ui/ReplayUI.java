@@ -9,6 +9,7 @@ import com.moulberry.flashback.editor.ui.windows.ExportDoneWindow;
 import com.moulberry.flashback.editor.ui.windows.ExportQueueWindow;
 import com.moulberry.flashback.editor.ui.windows.ExportScreenshotWindow;
 import com.moulberry.flashback.editor.ui.windows.PreferencesWindow;
+import com.moulberry.flashback.editor.ui.windows.RenderCameraWindow;
 import com.moulberry.flashback.editor.ui.windows.SelectedEntityPopup;
 import com.moulberry.flashback.editor.ui.windows.WindowType;
 import com.moulberry.flashback.ext.WindowExt;
@@ -121,6 +122,7 @@ public class ReplayUI {
         // Initialize config so that everything starts nicely docked
 
         Path path = Flashback.getConfigDirectory().resolve("imgui.ini");
+        RenderCameraWindow.needsDockSetup = true;
         if (!Files.exists(path)) {
             try {
                 Files.writeString(path, ReplayUIDefaults.LAYOUT);
@@ -128,6 +130,8 @@ public class ReplayUI {
         } else {
             try {
                 String imguiIni = Files.readString(path);
+                // Flashback 3.0: dock the render camera window next to the free view the first time only
+                RenderCameraWindow.needsDockSetup = !imguiIni.contains(RenderCameraWindow.WINDOW_ID);
                 boolean modified = false;
                 if (imguiIni.contains("[Window][Timeline]")) {
                     imguiIni = imguiIni.replace("[Window][Timeline]", "[Window][###Timeline]");
@@ -628,6 +632,7 @@ public class ReplayUI {
         ImGui.setNextWindowBgAlpha(0);
         int mainDock = ImGui.dockSpaceOverViewport(0, ImGui.getMainViewport(), ImGuiDockNodeFlags.NoDockingInCentralNode);
         imgui.moulberry90.internal.ImGui.dockBuilderGetCentralNode(mainDock).addLocalFlags(imgui.moulberry90.internal.flag.ImGuiDockNodeFlags.NoTabBar);
+        RenderCameraWindow.setupDock(mainDock);
 
         isFrameFocused = false;
         isFrameHovered = false;
@@ -882,6 +887,7 @@ public class ReplayUI {
 
         VisualsWindow.render();
         TimelineWindow.render();
+        RenderCameraWindow.render();
         StartExportWindow.render();
         ExportScreenshotWindow.render();
         PreferencesWindow.render();
