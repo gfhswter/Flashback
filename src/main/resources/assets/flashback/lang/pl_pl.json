@@ -18,6 +18,9 @@
   "flashback.keybind.create_marker_2": "Stwórz znacznik #2",
   "flashback.keybind.create_marker_3": "Stwórz znacznik #3",
   "flashback.keybind.create_marker_4": "Stwórz znacznik #4",
+  "flashback.keybind.toggle_edit_mode": "Przełącz tryb edycji (replay)",
+  "flashback.edit_mode.creative": "Tryb edycji: kreatywny (F4, żeby wrócić do edytora)",
+  "flashback.edit_mode.spectator": "Edytor: obserwator (F4, żeby edytować świat w kreatywnym)",
 
   "flashback.option.recording_controls": "Sterowanie nagrywaniem",
   "flashback.option.recording_controls.location": "Miejsce przycisków w menu",

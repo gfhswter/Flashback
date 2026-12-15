@@ -18,6 +18,9 @@
   "flashback.keybind.create_marker_2": "Create Marker #2",
   "flashback.keybind.create_marker_3": "Create Marker #3",
   "flashback.keybind.create_marker_4": "Create Marker #4",
+  "flashback.keybind.toggle_edit_mode": "Toggle Edit Mode (Replay)",
+  "flashback.edit_mode.creative": "Edit mode: Creative (F4 to go back to the editor)",
+  "flashback.edit_mode.spectator": "Editor: Spectator (F4 to edit the world in Creative)",
 
   "flashback.option.recording_controls": "Recording Controls",
   "flashback.option.recording_controls.location": "Pause Menu Controls Location",
