@@ -505,5 +505,15 @@
   "flashback.dual_camera.editing_n": "%s: %d keyframes",
   "flashback.dual_camera.editing_at": "%s at tick %d",
   "flashback.dual_camera.added_keyframe": "Added %s keyframe at tick %d",
-  "flashback.dual_camera.cant_quick_add": "%s keyframes can't be added with the quick key"
+  "flashback.dual_camera.cant_quick_add": "%s keyframes can't be added with the quick key",
+  "flashback.path_editor.enabled": "Path editing (3D)",
+  "flashback.path_editor.help": "The render camera path is drawn in the free view, with a point for every camera keyframe.\n\nClick a point: select it\nShift+click: add/remove a point\nShift+drag on empty space: box select\nAlt+A: deselect all\nDrag an X/Y/Z arrow of the gizmo: move along that axis\nG: move the selection\nR: rotate the selection around its centre\n\nWhile moving or rotating:\nX / Y / Z: lock to an axis (Y is up)\nCtrl: snap (half blocks, 15 degrees)\nLeft click or Enter: confirm\nRight click or Esc: cancel",
+  "flashback.path_editor.select_first": "Select camera points on the path first",
+  "flashback.path_editor.point_tooltip": "Camera keyframe, tick %d",
+  "flashback.path_editor.axis_free": "free",
+  "flashback.path_editor.status_move": "Moving %d keyframes, axis: %s, offset: %s",
+  "flashback.path_editor.status_rotate": "Rotating %d keyframes, axis: %s, angle: %s°",
+  "flashback.path_editor.hint_modal": "X/Y/Z: axis · Ctrl: snap · Left click/Enter: confirm · Right click/Esc: cancel",
+  "flashback.path_editor.hint_axis_drag": "Release to confirm · Ctrl: snap · Right click/Esc: cancel",
+  "flashback.path_editor.rotated_n": "Rotated %d keyframes"
 }

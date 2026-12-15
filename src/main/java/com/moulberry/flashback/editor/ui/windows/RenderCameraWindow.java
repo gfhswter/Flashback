@@ -105,6 +105,13 @@ public class RenderCameraWindow {
             }
         }
 
+        if (ImGui.checkbox(I18n.get("flashback.path_editor.enabled") + "##PathEditorEnabled", com.moulberry.flashback.editor.ui.PathEditor.enabled)) {
+            com.moulberry.flashback.editor.ui.PathEditor.enabled = !com.moulberry.flashback.editor.ui.PathEditor.enabled;
+        }
+        ImGui.sameLine();
+        ImGui.textDisabled("(?)");
+        ImGuiHelperTooltip(I18n.get("flashback.path_editor.help"));
+
         // Leave room at the bottom for the quick keyframe editor
         float quickEditorHeight = ImGui.getFrameHeightWithSpacing() * 3 + ImGui.getStyle().getItemSpacingY() * 2;
         float availableX = ImGui.getContentRegionAvailX();

@@ -79,8 +79,11 @@ public abstract class MixinLevelRenderer {
         CameraRenderState cameraState, Matrix4fc modelViewMatrix, GpuBufferSlice terrainFog,
         Vector4f fogColor, boolean shouldRenderSky, CallbackInfo ci
     ) {
-        ReplayUI.lastProjectionMatrix = new Matrix4f(cameraState.projectionMatrix);
-        ReplayUI.lastViewQuaternion = new Quaternionf(cameraState.orientation);
+        if (!com.moulberry.flashback.editor.ui.DualCamera.isRenderingSecondary()) {
+            ReplayUI.lastProjectionMatrix = new Matrix4f(cameraState.projectionMatrix);
+            ReplayUI.lastViewQuaternion = new Quaternionf(cameraState.orientation);
+            ReplayUI.lastCameraPos = cameraState.pos;
+        }
 
         EditorState editorState = EditorStateManager.getCurrent();
         if (editorState != null) {

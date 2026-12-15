@@ -150,6 +150,18 @@ public class TimelineWindow {
         return cursorTicks;
     }
 
+    /**
+     * Flashback 3.0: the timeline's keyframe selection, shared with the 3D path editor so that selecting a
+     * point in the viewport selects the keyframe on the timeline and the other way round.
+     */
+    public static List<SelectedKeyframes> getSelectedKeyframesList() {
+        return selectedKeyframesList;
+    }
+
+    public static void setSelectedTrackIndex(int trackIndex) {
+        selectedTrackIndex = trackIndex;
+    }
+
     public static void render() {
         ReplayServer replayServer = Flashback.getReplayServer();
         if (replayServer == null) {

@@ -458,5 +458,15 @@
   "flashback.dual_camera.editing_n": "%s: %d keyframe'ów",
   "flashback.dual_camera.editing_at": "%s na ticku %d",
   "flashback.dual_camera.added_keyframe": "Dodano keyframe %s na ticku %d",
-  "flashback.dual_camera.cant_quick_add": "Keyframe'ów %s nie da się dodać szybkim klawiszem"
+  "flashback.dual_camera.cant_quick_add": "Keyframe'ów %s nie da się dodać szybkim klawiszem",
+  "flashback.path_editor.enabled": "Edycja ścieżki (3D)",
+  "flashback.path_editor.help": "Ścieżka kamery renderu jest rysowana w wolnym widoku, z punktem dla każdego keyframe'a kamery.\n\nKlik na punkt: zaznacz go\nShift+klik: dodaj/usuń punkt\nShift+przeciągnij po pustym miejscu: zaznaczanie ramką\nAlt+A: odznacz wszystko\nPrzeciągnij strzałkę X/Y/Z gizma: przesuń wzdłuż tej osi\nG: przesuń zaznaczenie\nR: obróć zaznaczenie wokół jego środka\n\nPodczas przesuwania lub obracania:\nX / Y / Z: zablokuj oś (Y to góra)\nCtrl: przyciąganie (pół bloku, 15 stopni)\nLewy klik albo Enter: zatwierdź\nPrawy klik albo Esc: anuluj",
+  "flashback.path_editor.select_first": "Najpierw zaznacz punkty kamery na ścieżce",
+  "flashback.path_editor.point_tooltip": "Keyframe kamery, tick %d",
+  "flashback.path_editor.axis_free": "dowolna",
+  "flashback.path_editor.status_move": "Przesuwanie %d keyframe'ów, oś: %s, przesunięcie: %s",
+  "flashback.path_editor.status_rotate": "Obracanie %d keyframe'ów, oś: %s, kąt: %s°",
+  "flashback.path_editor.hint_modal": "X/Y/Z: oś · Ctrl: przyciąganie · Lewy klik/Enter: zatwierdź · Prawy klik/Esc: anuluj",
+  "flashback.path_editor.hint_axis_drag": "Puść, żeby zatwierdzić · Ctrl: przyciąganie · Prawy klik/Esc: anuluj",
+  "flashback.path_editor.rotated_n": "Obrócono %d keyframe'ów"
 }

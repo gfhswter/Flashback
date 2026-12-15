@@ -79,6 +79,7 @@ public class ReplayUI {
 
     public static Matrix4f lastProjectionMatrix = null;
     public static Quaternionf lastViewQuaternion = null;
+    public static Vec3 lastCameraPos = null;
 
     public static ImFont font = null;
 
@@ -855,6 +856,8 @@ public class ReplayUI {
 
             openSelectedEntityPopup = false;
 
+            PathEditor.renderViewportOverlay(ImGui.isWindowHovered() && ReplayUI.getIO().getMousePosY() > ImGui.getWindowPosY());
+
             if (ImGui.isWindowHovered() && ReplayUI.getIO().getMousePosY() > ImGui.getWindowPosY()) {
                 isFrameHovered = true;
 
@@ -957,6 +960,11 @@ public class ReplayUI {
     }
 
     private static void handleBasicInputs() {
+        // Flashback 3.0: clicks on the camera path (points, gizmo, box select, G/R) are not camera look clicks
+        if (PathEditor.consumedMouse()) {
+            return;
+        }
+
         if (ImGui.isMouseClicked(GLFW.GLFW_MOUSE_BUTTON_RIGHT)) {
             HitResult result = getLookTarget();
             if (result instanceof EntityHitResult entityHitResult) {
