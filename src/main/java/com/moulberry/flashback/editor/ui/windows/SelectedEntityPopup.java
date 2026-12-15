@@ -10,6 +10,7 @@ import com.moulberry.flashback.combo_options.GlowingOverride;
 import com.moulberry.flashback.editor.ui.ImGuiHelper;
 import com.moulberry.flashback.editor.ui.ReplayUI;
 import com.moulberry.flashback.exporting.AsyncFileDialogs;
+import com.moulberry.flashback.skins.SkinDisguises;
 import com.moulberry.flashback.state.EditorState;
 import imgui.moulberry90.ImGui;
 import imgui.moulberry90.type.ImString;
@@ -203,6 +204,10 @@ public class SelectedEntityPopup {
                 showGlowingDropdown(entity, editorState);
 
                 ImGuiHelper.separatorWithText(I18n.get("flashback.change_skin_and_cape"));
+                if (ImGui.button(I18n.get("flashback.skin_library.open") + "##OpenSkinLibrary")) {
+                    SkinLibraryWindow.openFor(entity);
+                    ImGui.closeCurrentPopup();
+                }
                 ImGui.setNextItemWidth(320);
                 ImGui.inputTextWithHint("##SetSkinInput", "e.g. d0e05de7-6067-454d-beae-c6d19d886191", changeSkinInput);
 
@@ -241,6 +246,21 @@ public class SelectedEntityPopup {
                 }
             } else {
                 showGlowingDropdown(entity, editorState);
+
+                if (SkinDisguises.canDisguise(entity)) {
+                    ImGuiHelper.separatorWithText(I18n.get("flashback.skin_library.mob_skin"));
+                    if (ImGui.button(I18n.get("flashback.skin_library.open") + "##OpenSkinLibrary")) {
+                        SkinLibraryWindow.openFor(entity);
+                        ImGui.closeCurrentPopup();
+                    }
+                    if (editorState.skinOverrideFromFile.containsKey(entity.getUUID())) {
+                        ImGui.sameLine();
+                        if (ImGui.button(I18n.get("flashback.reset_skin"))) {
+                            editorState.skinOverrideFromFile.remove(entity.getUUID());
+                            editorState.markDirty();
+                        }
+                    }
+                }
             }
             if (entity instanceof LivingEntity) {
                 if (ImGui.collapsingHeader("Equipment")) {
