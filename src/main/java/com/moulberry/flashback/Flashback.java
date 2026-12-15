@@ -176,8 +176,37 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         InputConstants.Type.KEYSYM, InputConstants.UNKNOWN.getValue(), category));
     public static final KeyMapping createMarker4KeyBind = KeyMappingHelper.registerKeyMapping(new KeyMapping("flashback.keybind.create_marker_4",
         InputConstants.Type.KEYSYM, InputConstants.UNKNOWN.getValue(), category));
+    // Flashback 3.0: F4 toggles between spectator (the editor) and creative (edit the world) while in a replay
+    public static final KeyMapping toggleEditModeKeyBind = KeyMappingHelper.registerKeyMapping(new KeyMapping("flashback.keybind.toggle_edit_mode",
+        InputConstants.Type.KEYSYM, org.lwjgl.glfw.GLFW.GLFW_KEY_F4, category));
 
     public static final Identifier RECORDING_INFO_DEBUG_SCREEN_ID = createIdentifier("recording_info");
+
+    /**
+     * Flashback 3.0: switches the local replay viewer between spectator (the replay editor) and creative
+     * (walk around and edit the world). Only does anything inside a replay.
+     */
+    public static void toggleReplayEditMode() {
+        Minecraft minecraft = Minecraft.getInstance();
+        ReplayServer replayServer = getReplayServer();
+        LocalPlayer localPlayer = minecraft.player;
+        if (replayServer == null || localPlayer == null || !isInReplay() || EXPORT_JOB != null || minecraft.gameMode == null) {
+            return;
+        }
+
+        boolean toCreative = minecraft.gameMode.getPlayerMode() == GameType.SPECTATOR;
+        GameType target = toCreative ? GameType.CREATIVE : GameType.SPECTATOR;
+        UUID uuid = localPlayer.getUUID();
+
+        replayServer.execute(() -> {
+            net.minecraft.server.level.ServerPlayer serverPlayer = replayServer.getPlayerList().getPlayer(uuid);
+            if (serverPlayer != null) {
+                serverPlayer.setGameMode(target);
+            }
+        });
+
+        localPlayer.sendOverlayMessage(Component.translatable(toCreative ? "flashback.edit_mode.creative" : "flashback.edit_mode.spectator"));
+    }
 
     public static Identifier createIdentifier(String value) {
         return Identifier.fromNamespaceAndPath("flashback", value);
@@ -625,6 +654,9 @@ public class Flashback implements ModInitializer, ClientModInitializer {
             }
             if (createMarker4KeyBind.consumeClick()) {
                 addMarker(Flashback.config.marker.markerOptions4);
+            }
+            while (toggleEditModeKeyBind.consumeClick()) {
+                toggleReplayEditMode();
             }
         });
 

@@ -63,7 +63,8 @@
     "visuals.MixinParticleEngine",
     "visuals.MixinPlayer",
     "visuals.MixinPlayerRenderer",
-    "visuals.MixinWeatherEffectRenderer"
+    "visuals.MixinWeatherEffectRenderer",
+    "visuals.WalkAnimationStateAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

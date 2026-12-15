@@ -6,6 +6,8 @@ import com.moulberry.flashback.state.EditorStateManager;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import com.moulberry.flashback.skins.SkinDisguises;
+import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -29,6 +31,19 @@ public abstract class MixinEntityRenderDispatcher {
             if (editorState.isEntityHidden(entity)) {
                 cir.setReturnValue(false);
             }
+        }
+    }
+
+    /**
+     * Flashback 3.0: mobs with a skin from the skin library are rendered as a player with that skin
+     */
+    @Inject(method = "extractEntity", at = @At("HEAD"), cancellable = true)
+    public void extractEntityDisguise(Entity entity, float partialTick, CallbackInfoReturnable<EntityRenderState> cir) {
+        RemotePlayer disguise = SkinDisguises.getDisguise(entity);
+        if (disguise != null) {
+            EntityRenderState renderState = ((EntityRenderDispatcher)(Object)this).extractEntity(disguise, partialTick);
+            renderState.nameTag = entity.hasCustomName() ? entity.getCustomName() : null;
+            cir.setReturnValue(renderState);
         }
     }
 

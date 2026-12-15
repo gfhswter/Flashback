@@ -698,7 +698,8 @@ public class CustomImGuiImplGlfw {
                 options.keyRight.matches(keyEvent) ||
                 options.keyJump.matches(keyEvent) ||
                 options.keyChat.matches(keyEvent) ||
-                options.keyCommand.matches(keyEvent)) {
+                options.keyCommand.matches(keyEvent) ||
+                Flashback.toggleEditModeKeyBind.matches(keyEvent)) {
             ReplayUI.focusMainWindowCounter = 5;
             return true;
         }

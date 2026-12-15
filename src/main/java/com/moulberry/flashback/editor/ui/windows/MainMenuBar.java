@@ -96,6 +96,9 @@ public class MainMenuBar {
         if (ImGui.menuItem(I18n.get("flashback.keybinds") + "##Keybinds")) {
             WindowType.KEYBINDS.toggle();
         }
+        if (ImGui.menuItem(I18n.get("flashback.skin_library") + "##SkinLibrary")) {
+            WindowType.SKIN_LIBRARY.toggle();
+        }
 
         ImGui.separator();
 
