@@ -9,6 +9,11 @@ public class EditorSceneHistory {
     private final List<EditorSceneHistoryEntry> entries = new ArrayList<>();
     private int position = 0;
 
+    public void clear() {
+        this.entries.clear();
+        this.position = 0;
+    }
+
     public void push(EditorScene editorScene, EditorSceneHistoryEntry entry) {
         while (this.entries.size() > this.position) {
             this.entries.removeLast();

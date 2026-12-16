@@ -374,6 +374,7 @@ public class TimelineWindow {
 
         renderExportBar(drawList);
         renderSeparators(minorsPerMajor, x, middleX, minorSeparatorWidth, errorOffset, width, drawList, y, timestampHeight, middleY, minTicks, ticksPerMinor, showSubSeconds, majorSeparatorHeight, minorSeparatorHeight);
+        renderSegments(replayServer, drawList);
         renderVisibleRange(drawList);
 
         // render markers
@@ -2534,6 +2535,39 @@ public class TimelineWindow {
                 }
             }
         }
+    }
+
+    /** In a project: a line where each recording starts, with its name. */
+    private static void renderSegments(ReplayServer replayServer, ImDrawList drawList) {
+        var segments = replayServer.getSegments();
+        if (segments.size() < 2) {
+            return;
+        }
+        float left = x + middleX;
+        float right = x + width;
+        float top = y + timestampHeight;
+        float textHeight = ImGui.getTextLineHeight();
+        drawList.pushClipRect(left, y, right, y + height, true);
+        for (int i = 0; i < segments.size(); i++) {
+            var segment = segments.get(i);
+            float startX = x + replayTickToTimelineX(segment.startTick());
+            float endX = x + replayTickToTimelineX(segment.endTick());
+            if (endX <= left || startX >= right) {
+                continue;
+            }
+            int colour = (i & 1) == 0 ? 0xFF3FA9ED : 0xFFFFAA55;
+            drawList.addRectFilled(Math.max(startX, left), top, Math.min(endX, right), top + textHeight + 2, (colour & 0xFFFFFF) | 0x38000000);
+            if (i > 0) {
+                drawList.addLine(startX, top, startX, y + height, colour, 2);
+            }
+            float textX = Math.max(startX, left) + 5;
+            if (endX - textX > 12) {
+                drawList.pushClipRect(textX, top, Math.min(endX, right) - 3, top + textHeight + 2, true);
+                drawList.addText(textX, top + 1, colour, (i + 1) + ". " + segment.name());
+                drawList.popClipRect();
+            }
+        }
+        drawList.popClipRect();
     }
 
     private static void renderSeparators(int minorsPerMajor, float x, int middleX, float minorSeparatorWidth, int errorOffset, float width, ImDrawList drawList, float y, int timestampHeight, int middleY, int minTicks, int ticksPerMinor, boolean showSubSeconds, int majorSeparatorHeight, int minorSeparatorHeight) {

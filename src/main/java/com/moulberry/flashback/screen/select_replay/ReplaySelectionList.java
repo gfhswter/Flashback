@@ -120,8 +120,11 @@ public class ReplaySelectionList extends ObjectSelectionList<ReplaySelectionEntr
     }
 
     private CompletableFuture<List<PendingSelectionEntry>> loadReplays() {
-        Path replayDir = this.screen.path;
+        return loadReplays(this.screen.path, this.currentNamespacesForRegistries);
+    }
 
+    /** The recordings and folders directly inside a folder. The list can be changed by the caller. */
+    public static CompletableFuture<List<PendingSelectionEntry>> loadReplays(Path replayDir, LinkedHashMap<String, LinkedHashSet<String>> currentNamespacesForRegistries) {
         if (!Files.exists(replayDir) || !Files.isDirectory(replayDir)) {
             return CompletableFuture.completedFuture(new ArrayList<>());
         }
@@ -161,46 +164,8 @@ public class ReplaySelectionList extends ObjectSelectionList<ReplaySelectionEntr
                 }
 
                 futures.add(CompletableFuture.supplyAsync(() -> {
-                    try {
-                        String fileName = path.getFileName().toString();
-
-                        BasicFileAttributeView attributeView = Files.getFileAttributeView(path, BasicFileAttributeView.class);
-                        BasicFileAttributes basicFileAttributes = attributeView.readAttributes();
-
-                        long lastModified = Math.max(basicFileAttributes.creationTime().toMillis(), basicFileAttributes.lastModifiedTime().toMillis());
-                        long filesize = basicFileAttributes.size();
-
-                        byte[] iconBytes = null;
-                        String metadataString = null;
-
-                        try (FileSystem fs = FileSystems.newFileSystem(path)) {
-                            Path iconPath = fs.getPath("/icon.png");
-                            if (Files.exists(iconPath)) {
-                                iconBytes = Files.readAllBytes(iconPath);
-                            }
-
-                            Path metadataPath = fs.getPath("/metadata.json");
-                            if (Files.exists(metadataPath)) {
-                                metadataString = Files.readString(metadataPath);
-                            }
-                        } catch (IOException e) {
-                            SneakyThrow.sneakyThrow(e);
-                        }
-
-                        if (metadataString == null) {
-                            return null;
-                        }
-
-                        JsonObject metadataJson = new Gson().fromJson(metadataString, JsonObject.class);
-                        FlashbackMeta metadata = FlashbackMeta.fromJson(metadataJson);
-                        if (metadata != null) {
-                            ReplaySummary summary = new ReplaySummary(path, metadata, this.currentNamespacesForRegistries, fileName, lastModified, filesize, iconBytes);
-                            return new PendingSelectionEntry.Replay(summary);
-                        }
-                    } catch (IOException e) {
-                        Flashback.LOGGER.error("Failed to load replay", e);
-                    }
-                    return null;
+                    ReplaySummary summary = readReplay(path, currentNamespacesForRegistries);
+                    return summary == null ? null : new PendingSelectionEntry.Replay(summary);
                 }, Util.backgroundExecutor()));
             }
         } catch (IOException e) {
@@ -208,9 +173,53 @@ public class ReplaySelectionList extends ObjectSelectionList<ReplaySelectionEntr
         }
 
         return Util.sequenceFailFastAndCancel(futures).thenApply(list -> {
-            list.removeIf(Objects::isNull);
-            return list;
+            List<PendingSelectionEntry> entries = new ArrayList<>(list);
+            entries.removeIf(Objects::isNull);
+            return entries;
         });
+    }
+
+    /** What the lists show of one recording, or null when it can't be read. */
+    @Nullable
+    public static ReplaySummary readReplay(Path path, LinkedHashMap<String, LinkedHashSet<String>> currentNamespacesForRegistries) {
+        try {
+            String fileName = path.getFileName().toString();
+
+            BasicFileAttributeView attributeView = Files.getFileAttributeView(path, BasicFileAttributeView.class);
+            BasicFileAttributes basicFileAttributes = attributeView.readAttributes();
+
+            long lastModified = Math.max(basicFileAttributes.creationTime().toMillis(), basicFileAttributes.lastModifiedTime().toMillis());
+            long filesize = basicFileAttributes.size();
+
+            byte[] iconBytes = null;
+            String metadataString = null;
+
+            try (FileSystem fs = FileSystems.newFileSystem(path)) {
+                Path iconPath = fs.getPath("/icon.png");
+                if (Files.exists(iconPath)) {
+                    iconBytes = Files.readAllBytes(iconPath);
+                }
+
+                Path metadataPath = fs.getPath("/metadata.json");
+                if (Files.exists(metadataPath)) {
+                    metadataString = Files.readString(metadataPath);
+                }
+            }
+
+            if (metadataString == null) {
+                return null;
+            }
+
+            JsonObject metadataJson = new Gson().fromJson(metadataString, JsonObject.class);
+            FlashbackMeta metadata = FlashbackMeta.fromJson(metadataJson);
+            if (metadata != null) {
+                return new ReplaySummary(path, metadata, currentNamespacesForRegistries, fileName, lastModified, filesize, iconBytes);
+            }
+        } catch (Exception e) {
+            // One damaged file must not hide all the others
+            Flashback.LOGGER.error("Failed to load replay {}", path, e);
+        }
+        return null;
     }
 
     private void fillReplays(String filter, List<PendingSelectionEntry> list) {

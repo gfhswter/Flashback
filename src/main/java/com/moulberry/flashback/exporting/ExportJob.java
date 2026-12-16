@@ -354,6 +354,7 @@ public class ExportJob {
         this.renderStartTime = System.currentTimeMillis();
 
         double lastClientTickDouble = 0;
+        int lastSegment = replayServer.getSegmentShownAt(this.settings.startTick());
 
         for (int tickIndex = 0; tickIndex < ticks.size(); tickIndex++) {
             TickInfo tickInfo = ticks.get(tickIndex);
@@ -378,6 +379,15 @@ public class ExportJob {
                 clientTickTimeNanos += System.nanoTime() - start;
 
                 clientTickCount += 1;
+            }
+
+            // The next recording of a project starts: everything in it has to be there from its first frame
+            boolean segmentChanged = false;
+            int segment = replayServer.getSegmentShownAt(targetServerTick);
+            if (segment != lastSegment) {
+                lastSegment = segment;
+                segmentChanged = true;
+                this.waitForNextSegment(replayServer, targetServerTick, frozen);
             }
 
             this.updateClientFreeze(frozen);
@@ -412,7 +422,10 @@ public class ExportJob {
             int additionalDummyFrames = this.extraDummyFrames;
             if (tickIndex == 0) {
                 additionalDummyFrames = Math.max(this.extraDummyFrames, 60);
+            } else if (segmentChanged) {
+                additionalDummyFrames = Math.max(this.extraDummyFrames, 20);
             }
+            int lastVisibleSections = -1;
             while (mc.gui.overlay() != null || mc.gui.screen() != null || additionalDummyFrames > 0) {
                 boolean overlayOrScreen = mc.gui.overlay() != null || mc.gui.screen() != null;
                 if (overlayOrScreen) {
@@ -420,6 +433,15 @@ public class ExportJob {
                 }
                 if (additionalDummyFrames > 0) {
                     additionalDummyFrames -= 1;
+                }
+                if (segmentChanged && System.currentTimeMillis() - pauseScreenStart < 10000) {
+                    // Terrain is built in the background. Done when nothing changes for a number of frames
+                    LockSupport.parkNanos("waiting for terrain", 5_000_000L);
+                    int visibleSections = mc.levelRenderer.visibleSections().size();
+                    if (visibleSections != lastVisibleSections || !mc.levelRenderer.hasRenderedAllSections()) {
+                        lastVisibleSections = visibleSections;
+                        additionalDummyFrames = Math.max(additionalDummyFrames, 20);
+                    }
                 }
 
                 RenderTarget renderTarget = mc.gameRenderer.mainRenderTarget();
@@ -681,6 +703,18 @@ public class ExportJob {
 
         // Remove screen
         minecraft.gui.setScreen(null);
+    }
+
+    /** Lets the camera arrive where it looks from in the next recording and the terrain and entities there load. */
+    private void waitForNextSegment(ReplayServer replayServer, int tick, boolean frozen) {
+        Minecraft minecraft = Minecraft.getInstance();
+        for (int i = 0; i < 10; i++) {
+            this.settings.editorState().applyKeyframes(new MinecraftKeyframeHandler(minecraft), (float)(this.settings.startTick() + this.currentTickDouble));
+            this.runClientTick(frozen);
+            this.setServerTickAndWait(replayServer, tick, true);
+        }
+        this.runClientTick(frozen);
+        minecraft.particleEngine.clearParticles();
     }
 
     private void setServerTickAndWait(ReplayServer replayServer, int targetTick, boolean force) {

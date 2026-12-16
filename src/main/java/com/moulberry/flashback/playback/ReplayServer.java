@@ -33,6 +33,7 @@ import com.moulberry.flashback.ext.MinecraftExt;
 import com.moulberry.flashback.ext.ServerGamePacketListenerImplExt;
 import com.moulberry.flashback.io.ReplayReader;
 import com.moulberry.flashback.packet.FinishedServerTick;
+import com.moulberry.flashback.project.PlaybackSource;
 import com.moulberry.flashback.record.FlashbackChunkMeta;
 import com.moulberry.flashback.record.FlashbackMeta;
 import com.moulberry.flashback.record.Recorder;
@@ -172,7 +173,13 @@ public class ReplayServer extends IntegratedServer {
     private final UUID playbackUUID;
     private final FlashbackMeta metadata;
     private final TreeMap<Integer, PlayableChunk> playableChunksByStart = new TreeMap<>();
-    private ReplayChunkCache replayChunkCache = null;
+    private final List<PlaybackSource.Segment> segments = new ArrayList<>();
+    private PlayableChunk currentPlayableChunk = null;
+    /** The chunk start whose snapshot was just played, so it isn't played a second time from the same tick. */
+    private int snapshotPlayedAtTick = -1;
+    private int lastSnapshotSegment = 0;
+    private boolean forceCachedChunks = false;
+    private boolean followAfterSegmentChange = false;
     private final IntSet loadedChunkCacheFiles = new IntOpenHashSet();
     private ReplayReader currentReplayReader = null;
 
@@ -185,7 +192,7 @@ public class ReplayServer extends IntegratedServer {
     private final Map<ResourceKey<Level>, IntSet> needsPositionUpdate = new HashMap<>();
 
     private Component shutdownReason = null;
-    private FileSystem playbackFileSystem;
+    private final List<PlaybackSource> playbackSources;
     private boolean initializedWithSnapshot = false;
 
     private final IgnoredCustomPayloads ignoredCustomPayloads = new IgnoredCustomPayloads();
@@ -194,7 +201,7 @@ public class ReplayServer extends IntegratedServer {
                         Optional<GameRules> gameRules, Services services, LevelLoadListener levelLoadListener, MinecraftExt.StartReplayServerInfo info) {
         super(thread, minecraft, levelStorageAccess, packRepository, worldStem, gameRules, services, levelLoadListener);
         this.playbackUUID = info.playbackUUID();
-        this.playbackFileSystem = info.playbackFileSystem();
+        this.playbackSources = List.copyOf(info.sources());
         this.metadata = info.metadata();
 
         this.gamePacketHandler = new ReplayGamePacketHandler(this);
@@ -204,15 +211,54 @@ public class ReplayServer extends IntegratedServer {
         this.configurationPacketCodec = ConfigurationProtocols.CLIENTBOUND.codec();
 
         int ticks = 0;
-        for (Map.Entry<String, FlashbackChunkMeta> entry : this.metadata.chunks.entrySet()) {
-            var chunkMetaWithPath = new PlayableChunk(entry.getValue(), this.playbackFileSystem.getPath("/"+entry.getKey()));
-            this.playableChunksByStart.put(ticks, chunkMetaWithPath);
-            ticks += entry.getValue().duration;
+        for (int segment = 0; segment < this.playbackSources.size(); segment++) {
+            PlaybackSource source = this.playbackSources.get(segment);
+            ReplayChunkCache chunkCache = new ReplayChunkCache(source.fileSystem());
+            int segmentStart = ticks;
+            boolean firstOfSegment = true;
+            for (Map.Entry<String, FlashbackChunkMeta> entry : source.metadata().chunks.entrySet()) {
+                FlashbackChunkMeta chunkMeta = entry.getValue();
+                if (this.playbackSources.size() > 1 && chunkMeta.duration <= 0) {
+                    continue; // Would take the place of the next recording's start
+                }
+                if (segment > 0 && firstOfSegment) {
+                    // Another recording starts here: nothing carries over, its snapshot has to be played
+                    FlashbackChunkMeta forced = new FlashbackChunkMeta();
+                    forced.duration = chunkMeta.duration;
+                    forced.forcePlaySnapshot = true;
+                    chunkMeta = forced;
+                }
+                firstOfSegment = false;
+                this.playableChunksByStart.put(ticks, new PlayableChunk(chunkMeta,
+                    source.fileSystem().getPath("/"+entry.getKey()), segment, chunkCache));
+                ticks += chunkMeta.duration;
+            }
+            this.segments.add(new PlaybackSource.Segment(source.metadata().name, segmentStart, ticks - segmentStart));
         }
 
         this.totalTicks = ticks;
+    }
 
-        this.replayChunkCache = new ReplayChunkCache(this.playbackFileSystem);
+    /** The index of the recording shown when playback arrives at this tick: at a boundary still the one that ends. */
+    public int getSegmentShownAt(int tick) {
+        List<PlaybackSource.Segment> segments = this.getSegments();
+        int shown = 0;
+        for (int i = 1; i < segments.size(); i++) {
+            if (segments.get(i).startTick() < tick) {
+                shown = i;
+            }
+        }
+        return shown;
+    }
+
+    /** The recordings on the timeline, one after another. One in a normal replay. */
+    public List<PlaybackSource.Segment> getSegments() {
+        return this.segments;
+    }
+
+    private ReplayReader useChunk(PlayableChunk chunk) {
+        this.currentPlayableChunk = chunk;
+        return chunk.getOrLoadReplayReader(this.registryAccess());
     }
 
     public FlashbackMeta getMetadata() {
@@ -787,7 +833,9 @@ public class ReplayServer extends IntegratedServer {
     }
 
     public void handleLevelChunkCached(int index) {
-        ClientboundLevelChunkWithLightPacket packet = this.replayChunkCache.getOrLoad(index, this.registryAccess(), this.gamePacketCodec);
+        PlayableChunk playableChunk = this.currentPlayableChunk;
+        ClientboundLevelChunkWithLightPacket packet = playableChunk.chunkCache.getOrLoad(index, this.registryAccess(), this.gamePacketCodec);
+        int cachedChunkId = playableChunk.uniqueCachedChunkId(index);
 
         if (packet != null) {
             this.configurationPacketHandler.flushPendingConfiguration();
@@ -798,11 +846,11 @@ public class ReplayServer extends IntegratedServer {
                 int z = packet.getZ();
                 LevelChunk chunk = this.gamePacketHandler.level().getChunk(x, z);
 
-                if (Flashback.EXPORT_JOB != null || !doesCachedChunkIdMatch(chunk, index) || this.gamePacketHandler.forceSendChunksDueToMovingPistonShenanigans.contains(ChunkPos.pack(x, z))) {
+                if (Flashback.EXPORT_JOB != null || this.forceCachedChunks || !doesCachedChunkIdMatch(chunk, cachedChunkId) || this.gamePacketHandler.forceSendChunksDueToMovingPistonShenanigans.contains(ChunkPos.pack(x, z))) {
                     packet.handle(this.gamePacketHandler);
 
                     if (chunk instanceof LevelChunkExt ext) {
-                        ext.flashback$setCachedChunkId(index);
+                        ext.flashback$setCachedChunkId(cachedChunkId);
                     }
                 }
             } catch (Exception ignored) {
@@ -894,7 +942,7 @@ public class ReplayServer extends IntegratedServer {
             this.initializedWithSnapshot = true;
 
             // Play initial snapshot
-            ReplayReader replayReader = this.playableChunksByStart.get(0).getOrLoadReplayReader(this.registryAccess());
+            ReplayReader replayReader = this.useChunk(this.playableChunksByStart.get(0));
             replayReader.handleSnapshot(this);
             this.gamePacketHandler.flushPendingEntities();
             this.updateRtc();
@@ -1353,8 +1401,9 @@ public class ReplayServer extends IntegratedServer {
 
         if (shouldJump) {
             Map.Entry<Integer, PlayableChunk> entry = this.playableChunksByStart.floorEntry(this.targetTick);
-            this.playSnapshot(entry.getValue().getOrLoadReplayReader(this.registryAccess()));
+            this.playSnapshot(entry.getValue());
             this.currentTick = entry.getKey();
+            this.snapshotPlayedAtTick = this.currentTick;
         }
 
         Map.Entry<Integer, PlayableChunk> entry = this.playableChunksByStart.floorEntry(this.currentTick);
@@ -1362,7 +1411,7 @@ public class ReplayServer extends IntegratedServer {
             return;
         }
 
-        this.currentReplayReader = entry.getValue().getOrLoadReplayReader(this.registryAccess());
+        this.currentReplayReader = this.useChunk(entry.getValue());
         if (this.currentReplayReader.isAtStart() && this.currentTick != entry.getKey()) {
             String message = "Replay reader is at wrong position. Should be at start (" + entry.getKey() + ") but instead is at " + this.currentTick;
             Flashback.LOGGER.error(message);
@@ -1372,9 +1421,13 @@ public class ReplayServer extends IntegratedServer {
         if (this.currentTick == entry.getKey()) {
             this.currentReplayReader.resetToStart();
 
-            if (!this.processedSnapshot && entry.getValue().chunkMeta.forcePlaySnapshot) {
-                this.playSnapshot(this.currentReplayReader);
+            if (this.snapshotPlayedAtTick != this.currentTick && entry.getValue().chunkMeta.forcePlaySnapshot) {
+                this.playSnapshot(entry.getValue());
+                this.snapshotPlayedAtTick = this.currentTick;
             }
+        }
+        if (this.targetTick != this.currentTick) {
+            this.snapshotPlayedAtTick = -1;
         }
 
         EditorState editorState = getEditorState();
@@ -1427,11 +1480,11 @@ public class ReplayServer extends IntegratedServer {
                         return;
                     }
 
-                    this.currentReplayReader = entry.getValue().getOrLoadReplayReader(this.registryAccess());
+                    this.currentReplayReader = this.useChunk(entry.getValue());
                     this.currentReplayReader.resetToStart();
 
                     if (entry.getValue().chunkMeta.forcePlaySnapshot) {
-                        this.playSnapshot(this.currentReplayReader);
+                        this.playSnapshot(entry.getValue());
                     }
                 }
 
@@ -1468,15 +1521,49 @@ public class ReplayServer extends IntegratedServer {
         }
     }
 
-    private void playSnapshot(ReplayReader replayReader) {
+    private void playSnapshot(PlayableChunk playableChunk) {
         this.processedSnapshot = true;
 
+        ReplayReader replayReader = this.useChunk(playableChunk);
+        boolean changedSegment = playableChunk.segment != this.lastSnapshotSegment;
+        this.lastSnapshotSegment = playableChunk.segment;
+        if (changedSegment) {
+            for (ServerLevel level : this.getAllLevels()) {
+                ((com.moulberry.flashback.ext.ServerLevelExt) level).flashback$clearSendableChunks();
+            }
+            this.followAfterSegmentChange = Flashback.EXPORT_JOB == null;
+        }
+
         this.clearDataForPlayingSnapshot();
-        replayReader.handleSnapshot(this);
+        this.forceCachedChunks = changedSegment;
+        try {
+            replayReader.handleSnapshot(this);
+        } finally {
+            this.forceCachedChunks = false;
+        }
         this.gamePacketHandler.flushPendingEntities();
+        if (changedSegment) {
+            this.forgetOldTerrain();
+        }
         this.updateRtc();
 
         replayReader.resetToStart();
+    }
+
+    /**
+     * Another recording can be of another world: none of the terrain shown so far may stay around it. Only chunks the
+     * new recording doesn't have are dropped. The client would stop drawing one that is dropped and sent again in the
+     * same frame, it applies all removals after the additions.
+     */
+    private void forgetOldTerrain() {
+        for (ReplayPlayer replayViewer : this.replayViewers) {
+            com.moulberry.flashback.ext.ServerLevelExt level = (com.moulberry.flashback.ext.ServerLevelExt) replayViewer.level();
+            replayViewer.getChunkTrackingView().forEach(pos -> {
+                if (!level.flashback$shouldSendChunk(pos.pack())) {
+                    replayViewer.connection.chunkSender.dropChunk(replayViewer, pos);
+                }
+            });
+        }
     }
 
     private void applyBlockOverrideKeyframes(Map<Integer, Keyframe> blockOverrideKeyframes, int tick) {
@@ -1554,6 +1641,10 @@ public class ReplayServer extends IntegratedServer {
             if (this.followLocalPlayerNextTickIfWrongDimension) {
                 shouldFollow |= replayViewer.level() != currentLevel;
             }
+            if (this.followAfterSegmentChange && replayViewer.distanceToSqr(follow) > 128 * 128) {
+                // The next recording plays somewhere else, don't leave the viewer in an empty place
+                shouldFollow |= replayViewer.spectatingUuid == null || currentLevel.getEntity(replayViewer.spectatingUuid) == null;
+            }
             if (shouldFollow) {
                 replayViewer.followLocalPlayerNextTick = false;
                 replayViewer.teleportTo(currentLevel, follow.getX(), follow.getY(), follow.getZ(), Set.of(),
@@ -1562,6 +1653,7 @@ public class ReplayServer extends IntegratedServer {
         }
 
         this.followLocalPlayerNextTickIfWrongDimension = false;
+        this.followAfterSegmentChange = false;
     }
 
     @Override
@@ -1614,15 +1706,17 @@ public class ReplayServer extends IntegratedServer {
         super.stopServer();
         TempFolderProvider.deleteTemp(TempFolderProvider.TempFolderType.SERVER, this.playbackUUID);
 
-        if (this.playbackFileSystem != null) {
+        for (PlaybackSource source : this.playbackSources) {
             try {
-                this.playbackFileSystem.close();
+                source.fileSystem().close();
             } catch (IOException e) {
                 Flashback.LOGGER.error("Failed to close playback zip", e);
             }
         }
 
-        this.replayChunkCache.clear();
+        for (PlayableChunk playableChunk : this.playableChunksByStart.values()) {
+            playableChunk.chunkCache.clear();
+        }
         this.playableChunksByStart.clear();
     }
 

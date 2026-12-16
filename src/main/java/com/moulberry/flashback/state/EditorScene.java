@@ -59,6 +59,10 @@ public class EditorScene {
         this.history.redo(this, descriptionConsumer);
     }
 
+    public void clearHistory() {
+        this.history.clear();
+    }
+
     public void setExportTicks(int start, int end, int totalTicks) {
         if (this.exportEndTicks < 0) {
             this.exportEndTicks = totalTicks;

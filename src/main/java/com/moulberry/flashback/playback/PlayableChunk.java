@@ -14,11 +14,21 @@ public class PlayableChunk {
 
     public final FlashbackChunkMeta chunkMeta;
     public final Path path;
+    /** Which recording of a project this belongs to, 0 in a normal replay. */
+    public final int segment;
+    public final ReplayChunkCache chunkCache;
     private SoftReference<ReplayReader> replayReader;
 
-    public PlayableChunk(FlashbackChunkMeta chunkMeta, Path path) {
+    public PlayableChunk(FlashbackChunkMeta chunkMeta, Path path, int segment, ReplayChunkCache chunkCache) {
         this.chunkMeta = chunkMeta;
         this.path = path;
+        this.segment = segment;
+        this.chunkCache = chunkCache;
+    }
+
+    /** Two recordings number their cached level chunks from 0, this tells them apart. */
+    public int uniqueCachedChunkId(int index) {
+        return (this.segment << 24) + index;
     }
 
     public ReplayReader getOrLoadReplayReader(RegistryAccess registryAccess) {

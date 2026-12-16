@@ -27,6 +27,7 @@
     "packet_fix.MixinBossHealthOverlay",
     "playback.MixinArmorStandRenderer",
     "playback.MixinCamera",
+    "playback.MixinClientChunkCacheStorage",
     "playback.MixinClientClockManager",
     "playback.MixinClientCommonPacketListenerImpl",
     "playback.MixinClientPacketListener",

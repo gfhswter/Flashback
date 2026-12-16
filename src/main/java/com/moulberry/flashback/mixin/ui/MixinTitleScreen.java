@@ -4,7 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.moulberry.flashback.Flashback;
 import com.moulberry.flashback.screen.FlashbackButton;
-import com.moulberry.flashback.screen.select_replay.SelectReplayScreen;
+import com.moulberry.flashback.screen.project_hub.ProjectHubScreen;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -135,7 +135,7 @@ public class MixinTitleScreen extends Screen {
                             List<String> incompatibleMods = this.minecraft.hasShiftDown() ? List.of() : Flashback.getReplayIncompatibleMods();
 
                             if (incompatibleMods.isEmpty()) {
-                                this.minecraft.gui.setScreen(new SelectReplayScreen(this));
+                                this.minecraft.gui.setScreen(new ProjectHubScreen(this));
                             } else {
                                 String mods = StringUtils.join(incompatibleMods, ", ");
                                 Component description = Component.translatable("flashback.incompatible_with_viewing_description").append(Component.literal(mods).withStyle(ChatFormatting.RED));

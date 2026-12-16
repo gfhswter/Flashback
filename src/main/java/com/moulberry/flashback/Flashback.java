@@ -1218,21 +1218,30 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         config.delayedSaveToDefaultFolder();
 
         // Actually load
-        FileSystem playbackFileSystem = null;
+        List<com.moulberry.flashback.project.PlaybackSource> sources = new ArrayList<>();
+        boolean started = false;
         try {
             FlashbackMeta metadata;
             try {
                 Flashback.LOGGER.info("Loading replay from {}", path);
 
-                playbackFileSystem = FileSystems.newFileSystem(path);
-
-                // Try load metadata
-                Path metadataPath = playbackFileSystem.getPath("/metadata.json");
-                String metadataJson = Files.readString(metadataPath);
-                metadata = FlashbackMeta.fromJson(FlashbackGson.PRETTY.fromJson(metadataJson, JsonObject.class));
-                if (metadata == null) {
-                    Flashback.LOGGER.error("Unable to read metadata from {}", path);
-                    return;
+                if (com.moulberry.flashback.project.ReplayProject.isProjectFile(path)) {
+                    // Several recordings on one timeline
+                    metadata = com.moulberry.flashback.project.ReplayProject.load(path).open(sources);
+                } else {
+                    FileSystem playbackFileSystem = FileSystems.newFileSystem(path);
+                    try {
+                        metadata = com.moulberry.flashback.project.ReplayProject.readMetadata(playbackFileSystem);
+                    } catch (Exception e) {
+                        playbackFileSystem.close();
+                        throw e;
+                    }
+                    if (metadata == null) {
+                        playbackFileSystem.close();
+                        Flashback.LOGGER.error("Unable to read metadata from {}", path);
+                        return;
+                    }
+                    sources.add(new com.moulberry.flashback.project.PlaybackSource(playbackFileSystem, metadata));
                 }
 
                 // Log any changes to mod list
@@ -1243,6 +1252,11 @@ public class Flashback implements ModInitializer, ClientModInitializer {
                 // Mark that editor state was used by this path so it doesn't get automatically cleaned up
                 var editorState = EditorStateManager.get(metadata.replayIdentifier);
                 editorState.usedByPaths.add(path.toString());
+            } catch (com.moulberry.flashback.project.ReplayProject.ProjectException e) {
+                Flashback.LOGGER.error("Unable to open project {}", path, e);
+                minecraft.gui.setScreen(new net.minecraft.client.gui.screens.AlertScreen(() -> minecraft.gui.setScreen(new TitleScreen()),
+                    Component.translatable("flashback.project.error.title"), e.reason()));
+                return;
             } catch (Exception e) {
                 Flashback.LOGGER.error("Unable to read replay file", e);
                 return;
@@ -1284,17 +1298,19 @@ public class Flashback implements ModInitializer, ClientModInitializer {
                 ), complete.dimensionsRegistryAccess());
             }, WorldStem::new, Util.backgroundExecutor(), executor)).get();
 
-            ((MinecraftExt)Minecraft.getInstance()).flashback$startReplayServer(access, packRepository, worldStem, Optional.of(gameRules), new MinecraftExt.StartReplayServerInfo(replayUuid, playbackFileSystem, metadata));
-            playbackFileSystem = null;
+            ((MinecraftExt)Minecraft.getInstance()).flashback$startReplayServer(access, packRepository, worldStem, Optional.of(gameRules), new MinecraftExt.StartReplayServerInfo(replayUuid, sources, metadata));
+            started = true;
 
             TaskbarManager.launchTaskbarManager();
         } catch (Exception e) {
             throw new RuntimeException(e);
         } finally {
-            if (playbackFileSystem != null) {
-                try {
-                    playbackFileSystem.close();
-                } catch (Exception ignored) {}
+            if (!started) {
+                for (var source : sources) {
+                    try {
+                        source.fileSystem().close();
+                    } catch (Exception ignored) {}
+                }
             }
 
             isOpeningReplay = false;

@@ -3,7 +3,10 @@ package com.moulberry.flashback.editor.ui.windows;
 import com.moulberry.flashback.Flashback;
 import com.moulberry.flashback.configuration.FlashbackConfigV1;
 import com.moulberry.flashback.exporting.ExportJobQueue;
-import com.moulberry.flashback.screen.select_replay.SelectReplayScreen;
+import com.moulberry.flashback.playback.ReplayServer;
+import com.moulberry.flashback.project.ReplayProject;
+import com.moulberry.flashback.screen.project_hub.ProjectEditScreen;
+import com.moulberry.flashback.screen.project_hub.ProjectHubScreen;
 import imgui.moulberry90.ImGui;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -20,6 +23,48 @@ public class MainMenuBar {
             renderInner();
             ImGui.endMainMenuBar();
         }
+    }
+
+    private static void exitReplay() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level != null) {
+            minecraft.level.disconnect(Component.empty());
+        }
+        minecraft.disconnectWithProgressScreen();
+    }
+
+    private static Path cachedProjectPath = null;
+    private static long cachedProjectTime = 0;
+    private static ReplayProject cachedProject = null;
+
+    /** The project file is only read again after it changed: this is asked every frame while the menu is open. */
+    private static ReplayProject readProject(Path file) {
+        try {
+            long modified = Files.getLastModifiedTime(file).toMillis();
+            if (!file.equals(cachedProjectPath) || modified != cachedProjectTime) {
+                cachedProject = ReplayProject.load(file);
+                cachedProjectPath = file;
+                cachedProjectTime = modified;
+            }
+            return cachedProject;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String projectLabel(Path file) {
+        ReplayProject project = readProject(file);
+        return project == null ? file.toString() : I18n.get("flashback.project.menu.recent", project.name);
+    }
+
+    /** The project that is open now, null when it is a single recording. */
+    private static ReplayProject openedProject() {
+        ReplayServer replayServer = Flashback.getReplayServer();
+        if (replayServer == null) {
+            return null;
+        }
+        Path file = ReplayProject.getProjectsFolder().resolve(replayServer.getMetadata().replayIdentifier.toString()).resolve(ReplayProject.FILE_NAME);
+        return Files.exists(file) ? readProject(file) : null;
     }
 
     public static void renderInner() {
@@ -59,7 +104,11 @@ public class MainMenuBar {
                                 }
                             } catch (Exception ignored) {}
 
-                            if (ImGui.menuItem(display)) {
+                            if (ReplayProject.isProjectFile(path)) {
+                                display = projectLabel(path);
+                            }
+
+                            if (ImGui.menuItem(display + "##" + recentReplay)) {
                                 Flashback.openReplayWorld(path);
                                 break;
                             }
@@ -68,13 +117,16 @@ public class MainMenuBar {
                     ImGui.endMenu();
                 }
             }
+            ReplayProject project = openedProject();
+            if (project != null && ImGui.menuItem(I18n.get("flashback.project.menu.edit") + "##EditProject")) {
+                exitReplay();
+                ProjectHubScreen hub = new ProjectHubScreen(new TitleScreen());
+                hub.selectProject(project.uuid);
+                Minecraft.getInstance().gui.setScreen(ProjectEditScreen.edit(hub, project));
+            }
             if (ImGui.menuItem(I18n.get("flashback.exit_replay") + "##ExitReplay")) {
-                Minecraft minecraft = Minecraft.getInstance();
-                if (minecraft.level != null) {
-                    minecraft.level.disconnect(Component.empty());
-                }
-                minecraft.disconnectWithProgressScreen();
-                minecraft.gui.setScreen(new SelectReplayScreen(new TitleScreen()));
+                exitReplay();
+                Minecraft.getInstance().gui.setScreen(new ProjectHubScreen(new TitleScreen()));
             }
             ImGui.endMenu();
         }

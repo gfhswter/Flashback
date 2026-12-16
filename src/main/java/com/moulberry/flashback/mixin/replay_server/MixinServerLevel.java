@@ -55,6 +55,11 @@ public abstract class MixinServerLevel implements ServerLevelExt {
         this.validChunks.add(pos);
     }
 
+    @Override
+    public void flashback$clearSendableChunks() {
+        this.validChunks.clear();
+    }
+
     @Unique
     private boolean canSpawnEntities = true;
 
