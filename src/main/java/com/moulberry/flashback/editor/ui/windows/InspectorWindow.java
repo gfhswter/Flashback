@@ -148,7 +148,7 @@ public class InspectorWindow {
         keyframe.renderEditKeyframe(updateFunction -> applyEditToSelected(scene, keyframe, updateFunction));
         ImGui.popID();
 
-        if (keyframe instanceof CameraKeyframe) {
+        if (keyframe instanceof CameraKeyframe || keyframe instanceof com.moulberry.flashback.keyframe.impl.TrackEntityKeyframe) {
             ImGui.separator();
             renderCameraFov(replayServer, scene, tick);
         }
@@ -204,7 +204,8 @@ public class InspectorWindow {
         for (SelectedKeyframes selectedKeyframes : TimelineWindow.getSelectedKeyframesList()) {
             KeyframeTrack track = scene.keyframeTracks.get(selectedKeyframes.trackIndex());
             for (int tick : selectedKeyframes.keyframeTicks()) {
-                if (track.keyframesByTick.get(tick) instanceof CameraKeyframe) {
+                Keyframe selectedKeyframe = track.keyframesByTick.get(tick);
+                if (selectedKeyframe instanceof CameraKeyframe || selectedKeyframe instanceof com.moulberry.flashback.keyframe.impl.TrackEntityKeyframe) {
                     ticks.add(tick);
                 }
             }

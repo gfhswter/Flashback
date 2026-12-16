@@ -6,10 +6,14 @@ import com.moulberry.flashback.editor.ui.windows.TimelineWindow;
 import com.moulberry.flashback.keyframe.KeyframeType;
 import com.moulberry.flashback.keyframe.change.KeyframeChange;
 import com.moulberry.flashback.keyframe.change.KeyframeChangeCameraPosition;
+import com.moulberry.flashback.keyframe.Keyframe;
 import com.moulberry.flashback.keyframe.change.KeyframeChangeCameraPositionOrbit;
+import com.moulberry.flashback.keyframe.change.KeyframeChangeTrackEntity;
 import com.moulberry.flashback.keyframe.handler.KeyframeHandler;
 import com.moulberry.flashback.keyframe.impl.CameraKeyframe;
+import com.moulberry.flashback.keyframe.impl.TrackEntityKeyframe;
 import com.moulberry.flashback.keyframe.types.CameraKeyframeType;
+import com.moulberry.flashback.keyframe.types.TrackEntityKeyframeType;
 import com.moulberry.flashback.playback.ReplayServer;
 import com.moulberry.flashback.state.EditorScene;
 import com.moulberry.flashback.state.EditorSceneHistoryAction;
@@ -77,8 +81,11 @@ public class PathEditor {
     private static float pendingDragX;
     private static float pendingDragY;
 
-    private record Point(int trackIndex, int tick, KeyframeType<?> type, CameraKeyframe keyframe, Vector3d eye) {}
-    private record Editing(int trackIndex, int tick, KeyframeType<?> type, CameraKeyframe live, CameraKeyframe original) {}
+    // keyframe is a CameraKeyframe or a TrackEntityKeyframe. For a track-entity keyframe the eye is where the camera
+    // would be relative to its entity as the entity stands right now (the replay doesn't know where the entity will
+    // be at the keyframe's own tick without seeking there), so those points ride along with the entity.
+    private record Point(int trackIndex, int tick, KeyframeType<?> type, Keyframe keyframe, Vector3d eye) {}
+    private record Editing(int trackIndex, int tick, KeyframeType<?> type, Keyframe live, Keyframe original) {}
 
     private static Mode mode = Mode.NONE;
     private static int axisConstraint = -1;
@@ -99,6 +106,9 @@ public class PathEditor {
     private static EditorState samplesState = null;
     private static int samplesModCount = 0;
     private static int samplesSceneIndex = -1;
+    // Changes when an entity followed by a track-entity camera moves, so the path gets rebuilt around it
+    private static long anchorSignature = 0;
+    private static long samplesAnchorSignature = 0;
 
     // Projection of the last rendered main frame
     private static Matrix4f projection;
@@ -112,6 +122,21 @@ public class PathEditor {
      * True when the path editor used the mouse this frame, so the viewport must not start looking around
      * or open the entity menu.
      */
+    /**
+     * Visible range picked on the timeline ruler (Shift+drag). Only camera keyframes inside it are shown and clickable
+     * in the 3D view, so a busy path stays usable. -1 = no range, everything is visible.
+     */
+    public static int visibleRangeStart = -1;
+    public static int visibleRangeEnd = -1;
+
+    public static boolean hasVisibleRange() {
+        return visibleRangeStart >= 0 && visibleRangeEnd > visibleRangeStart;
+    }
+
+    public static boolean isTickInVisibleRange(int tick) {
+        return !hasVisibleRange() || (tick >= visibleRangeStart && tick <= visibleRangeEnd);
+    }
+
     public static boolean consumedMouse() {
         return consumedMouse;
     }
@@ -147,17 +172,21 @@ public class PathEditor {
 
         boolean modal = mode == Mode.GRAB || mode == Mode.ROTATE || mode == Mode.AXIS_DRAG || mode == Mode.DRAG_MOVE;
 
+        state.updateRealtimeMappingsIfNeeded();
         long stamp = state.acquireRead();
         try {
             EditorScene scene = state.getCurrentScene(stamp);
             collectPoints(scene);
             TimelineWindow.getSelectedKeyframesList().removeIf(k -> !k.checkValid(scene));
 
-            if (samplesState != state || samplesModCount != state.modCount || samplesSceneIndex != state.getSceneIndex()) {
-                rebuildSamples(state, scene, stamp, modal ? 300 : 800);
+            boolean anchorMoved = samplesAnchorSignature != anchorSignature;
+            if (samplesState != state || samplesModCount != state.modCount || samplesSceneIndex != state.getSceneIndex() || anchorMoved) {
+                // Fewer samples while things are changing every frame (dragging, or the tracked entity is moving)
+                rebuildSamples(state, scene, stamp, modal || (anchorMoved && samplesState == state) ? 300 : 800);
                 samplesState = state;
                 samplesModCount = state.modCount;
                 samplesSceneIndex = state.getSceneIndex();
+                samplesAnchorSignature = anchorSignature;
             }
         } finally {
             state.release(stamp);
@@ -358,22 +387,96 @@ public class PathEditor {
 
     private static void collectPoints(EditorScene scene) {
         points.clear();
+        long signature = 0;
         for (int trackIndex = 0; trackIndex < scene.keyframeTracks.size(); trackIndex++) {
             KeyframeTrack track = scene.keyframeTracks.get(trackIndex);
-            if (!track.enabled || track.keyframeType != CameraKeyframeType.INSTANCE) {
+            if (!track.enabled) {
                 continue;
             }
-            for (Map.Entry<Integer, com.moulberry.flashback.keyframe.Keyframe> entry : track.keyframesByTick.entrySet()) {
-                if (entry.getValue() instanceof CameraKeyframe cameraKeyframe) {
-                    Vector3d eye = new Vector3d(cameraKeyframe.position).add(0, EYE_HEIGHT, 0);
-                    points.add(new Point(trackIndex, entry.getKey(), track.keyframeType, cameraKeyframe, eye));
+            if (track.keyframeType == CameraKeyframeType.INSTANCE) {
+                for (Map.Entry<Integer, Keyframe> entry : track.keyframesByTick.entrySet()) {
+                    if (!isTickInVisibleRange(entry.getKey())) {
+                        continue;
+                    }
+                    if (entry.getValue() instanceof CameraKeyframe cameraKeyframe) {
+                        Vector3d eye = new Vector3d(cameraKeyframe.position).add(0, EYE_HEIGHT, 0);
+                        points.add(new Point(trackIndex, entry.getKey(), track.keyframeType, cameraKeyframe, eye));
+                    }
+                }
+            } else if (track.keyframeType == TrackEntityKeyframeType.INSTANCE) {
+                for (Map.Entry<Integer, Keyframe> entry : track.keyframesByTick.entrySet()) {
+                    if (!(entry.getValue() instanceof TrackEntityKeyframe trackEntityKeyframe)) {
+                        continue;
+                    }
+                    KeyframeChangeTrackEntity.Anchor anchor = trackEntityKeyframe.resolveAnchor();
+                    if (anchor == null) {
+                        continue;
+                    }
+                    signature = signature * 31 + Double.doubleToLongBits(anchor.position().x);
+                    signature = signature * 31 + Double.doubleToLongBits(anchor.position().y);
+                    signature = signature * 31 + Double.doubleToLongBits(anchor.position().z);
+                    signature = signature * 31 + Float.floatToIntBits(anchor.yaw());
+                    signature = signature * 31 + Float.floatToIntBits(anchor.pitch());
+                    if (!isTickInVisibleRange(entry.getKey())) {
+                        continue;
+                    }
+                    Vector3d eye = new Vector3d(trackEntityKeyframe.worldPose(anchor).eye());
+                    points.add(new Point(trackIndex, entry.getKey(), track.keyframeType, trackEntityKeyframe, eye));
                 }
             }
+        }
+        anchorSignature = signature;
+    }
+
+    /**
+     * The camera a keyframe describes, in the world. Null if it can't be placed (a track-entity keyframe whose
+     * entity has never been in the world).
+     */
+    private static KeyframeChangeTrackEntity.Pose poseOf(Keyframe keyframe) {
+        if (keyframe instanceof CameraKeyframe cameraKeyframe) {
+            return new KeyframeChangeTrackEntity.Pose(new Vector3d(cameraKeyframe.position).add(0, EYE_HEIGHT, 0),
+                cameraKeyframe.yaw, cameraKeyframe.pitch, cameraKeyframe.roll);
+        } else if (keyframe instanceof TrackEntityKeyframe trackEntityKeyframe) {
+            KeyframeChangeTrackEntity.Anchor anchor = trackEntityKeyframe.resolveAnchor();
+            return anchor == null ? null : trackEntityKeyframe.worldPose(anchor);
+        }
+        return null;
+    }
+
+    /**
+     * Writes a world camera into the live keyframe of an edit. A track-entity keyframe gets it converted back into
+     * offsets relative to its entity.
+     */
+    private static void writePose(Editing entry, Vector3d eye, float yaw, float pitch, float roll) {
+        if (entry.live() instanceof CameraKeyframe live) {
+            live.position.set(eye).sub(0, EYE_HEIGHT, 0);
+            live.yaw = yaw;
+            live.pitch = pitch;
+            live.roll = roll;
+        } else if (entry.live() instanceof TrackEntityKeyframe live && entry.original() instanceof TrackEntityKeyframe original) {
+            KeyframeChangeTrackEntity.Anchor anchor = original.resolveAnchor();
+            if (anchor == null) {
+                return;
+            }
+            live.copyValuesFrom(original);
+            live.setFromWorld(anchor, eye, yaw, pitch, roll);
+        }
+    }
+
+    private static void restoreOriginal(Editing entry) {
+        if (entry.live() instanceof CameraKeyframe live && entry.original() instanceof CameraKeyframe original) {
+            live.position.set(original.position);
+            live.yaw = original.yaw;
+            live.pitch = original.pitch;
+            live.roll = original.roll;
+        } else if (entry.live() instanceof TrackEntityKeyframe live && entry.original() instanceof TrackEntityKeyframe original) {
+            live.copyValuesFrom(original);
         }
     }
 
     private static boolean isCameraChange(Class<? extends KeyframeChange> clazz) {
-        return clazz == KeyframeChangeCameraPosition.class || clazz == KeyframeChangeCameraPositionOrbit.class;
+        return clazz == KeyframeChangeCameraPosition.class || clazz == KeyframeChangeCameraPositionOrbit.class
+            || clazz == KeyframeChangeTrackEntity.class;
     }
 
     private static void rebuildSamples(EditorState state, EditorScene scene, long stamp, int maxSamples) {
@@ -516,7 +619,7 @@ public class PathEditor {
         Vector3d sum = new Vector3d();
         for (Point point : points) {
             if (isSelected(point)) {
-                editing.add(new Editing(point.trackIndex(), point.tick(), point.type(), point.keyframe(), (CameraKeyframe) point.keyframe().copy()));
+                editing.add(new Editing(point.trackIndex(), point.tick(), point.type(), point.keyframe(), point.keyframe().copy()));
                 sum.add(point.eye());
             }
         }
@@ -608,10 +711,18 @@ public class PathEditor {
         currentDelta = delta;
 
         writeLive(state, editing -> {
-            editing.live().position.set(editing.original().position).add(delta);
-            editing.live().yaw = editing.original().yaw;
-            editing.live().pitch = editing.original().pitch;
-            editing.live().roll = editing.original().roll;
+            if (editing.live() instanceof CameraKeyframe live && editing.original() instanceof CameraKeyframe original) {
+                live.position.set(original.position).add(delta);
+                live.yaw = original.yaw;
+                live.pitch = original.pitch;
+                live.roll = original.roll;
+            } else {
+                // Track entity: move the camera in the world, then store it relative to the entity again
+                KeyframeChangeTrackEntity.Pose pose = poseOf(editing.original());
+                if (pose != null) {
+                    writePose(editing, new Vector3d(pose.eye()).add(delta), pose.yaw(), pose.pitch(), pose.roll());
+                }
+            }
         });
     }
 
@@ -650,28 +761,28 @@ public class PathEditor {
         boolean aroundVertical = axisConstraint == 1;
 
         writeLive(state, editing -> {
-            CameraKeyframe original = editing.original();
-            CameraKeyframe live = editing.live();
+            // Works on the camera in the world; for a track-entity keyframe the result is stored relative to its entity
+            KeyframeChangeTrackEntity.Pose original = poseOf(editing.original());
+            if (original == null) {
+                return;
+            }
 
-            Vector3d relative = new Vector3d(original.position).add(0, EYE_HEIGHT, 0).sub(pivot);
+            Vector3d relative = new Vector3d(original.eye()).sub(pivot);
             rotation.transform(relative);
-            live.position.set(pivot).add(relative).sub(0, EYE_HEIGHT, 0);
+            Vector3d eye = new Vector3d(pivot).add(relative);
 
             if (aroundVertical) {
-                live.yaw = (float) (original.yaw - degrees);
-                live.pitch = original.pitch;
-                live.roll = original.roll;
+                writePose(editing, eye, (float) (original.yaw() - degrees), original.pitch(), original.roll());
             } else {
-                Quaterniond cameraRotation = new Quaterniond().rotationYXZ(-Math.toRadians(original.yaw),
-                    Math.toRadians(original.pitch), -Math.toRadians(original.roll));
+                Quaterniond cameraRotation = new Quaterniond().rotationYXZ(-Math.toRadians(original.yaw()),
+                    Math.toRadians(original.pitch()), -Math.toRadians(original.roll()));
                 Quaterniond rotated = new Quaterniond(rotation).mul(cameraRotation);
                 Vector3d euler = rotated.getEulerAnglesYXZ(new Vector3d());
                 float yaw = (float) -Math.toDegrees(euler.y);
                 float pitch = (float) Math.toDegrees(euler.x);
                 float roll = (float) -Math.toDegrees(euler.z);
-                live.yaw = original.yaw + Mth.wrapDegrees(yaw - original.yaw);
-                live.pitch = pitch;
-                live.roll = original.roll + Mth.wrapDegrees(roll - original.roll);
+                writePose(editing, eye, original.yaw() + Mth.wrapDegrees(yaw - original.yaw()), pitch,
+                    original.roll() + Mth.wrapDegrees(roll - original.roll()));
             }
         });
     }
@@ -742,10 +853,7 @@ public class PathEditor {
                 EditorScene scene = state.getCurrentScene(stamp);
                 if (editingStillValid(scene)) {
                     for (Editing entry : editing) {
-                        entry.live().position.set(entry.original().position);
-                        entry.live().yaw = entry.original().yaw;
-                        entry.live().pitch = entry.original().pitch;
-                        entry.live().roll = entry.original().roll;
+                        restoreOriginal(entry);
                     }
                     state.markDirty();
                 }
@@ -859,6 +967,12 @@ public class PathEditor {
 
     private static class PositionCapture implements KeyframeHandler {
         private Vector3d position;
+
+        @Override
+        public Minecraft getMinecraft() {
+            // Needed by track-entity keyframes, which look up their entity in the client level
+            return Minecraft.getInstance();
+        }
 
         @Override
         public boolean supportsKeyframeChange(Class<? extends KeyframeChange> clazz) {

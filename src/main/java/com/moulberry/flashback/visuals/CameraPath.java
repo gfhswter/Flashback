@@ -47,7 +47,19 @@ public class CameraPath {
         EditorState state = replayServer.getEditorState();
         int replayTick = TimelineWindow.getCursorTick();
 
-        if (lastEditorStateModCount != state.modCount || lastCursorTick != replayTick) {
+        // Flashback 3.0: a track-entity camera is drawn relative to where its entity is right now, so the path has
+        // to be rebuilt whenever that entity moves, not only when the keyframes or the cursor change
+        long anchorSignature;
+        {
+            long stamp = state.acquireRead();
+            try {
+                anchorSignature = computeAnchorSignature(state.getCurrentScene(stamp));
+            } finally {
+                state.release(stamp);
+            }
+        }
+
+        if (lastEditorStateModCount != state.modCount || lastCursorTick != replayTick || anchorSignature != lastAnchorSignature) {
             CameraPathArgs cameraPathArgs;
 
             long stamp = state.acquireRead();
@@ -57,8 +69,12 @@ public class CameraPath {
                 state.release(stamp);
             }
 
-            if (lastEditorStateModCount != state.modCount || !cameraPathArgs.equals(lastCameraPathArgs)) {
+            long visibleRange = ((long) com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart << 32) | (com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd & 0xFFFFFFFFL);
+            if (lastEditorStateModCount != state.modCount || !cameraPathArgs.equals(lastCameraPathArgs) || visibleRange != lastVisibleRange
+                    || anchorSignature != lastAnchorSignature) {
                 lastCameraPathArgs = cameraPathArgs;
+                lastVisibleRange = visibleRange;
+                lastAnchorSignature = anchorSignature;
 
                 try (ByteBufferBuilder byteBufferBuilder = new ByteBufferBuilder(1024)) {
                     BufferBuilder bufferBuilder = new BufferBuilder(byteBufferBuilder, PrimitiveTopology.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH);
@@ -105,6 +121,7 @@ public class CameraPath {
             var fovHandler = new FovCapturingKeyframeHandler();
 
             fovHandler.fov = Minecraft.getInstance().options.fov().get();
+            handler.position = null;
             state.applyKeyframes(handler, replayTick);
             state.applyKeyframes(fovHandler, replayTick);
             if (handler.position != null) {
@@ -174,45 +191,94 @@ public class CameraPath {
         return new CameraPathArgs(lastLastCameraTick, lastCameraTick, nextCameraTick, nextNextCameraTick);
     }
 
+    private static long lastVisibleRange = Long.MIN_VALUE;
+    private static long lastAnchorSignature = 0;
+
+    /**
+     * A number that changes whenever an entity followed by a track-entity camera moves or turns. 0 when the scene
+     * has no such camera.
+     */
+    private static long computeAnchorSignature(EditorScene scene) {
+        long signature = 0;
+        boolean found = false;
+        for (KeyframeTrack keyframeTrack : scene.keyframeTracks) {
+            if (!keyframeTrack.enabled || keyframeTrack.keyframeType != com.moulberry.flashback.keyframe.types.TrackEntityKeyframeType.INSTANCE) {
+                continue;
+            }
+            java.util.UUID lastTarget = null;
+            com.moulberry.flashback.combo_options.TrackingBodyPart lastPart = null;
+            for (com.moulberry.flashback.keyframe.Keyframe keyframe : keyframeTrack.keyframesByTick.values()) {
+                if (!(keyframe instanceof com.moulberry.flashback.keyframe.impl.TrackEntityKeyframe trackEntityKeyframe)) {
+                    continue;
+                }
+                found = true;
+                if (trackEntityKeyframe.target.equals(lastTarget) && trackEntityKeyframe.trackingBodyPart == lastPart) {
+                    continue;
+                }
+                lastTarget = trackEntityKeyframe.target;
+                lastPart = trackEntityKeyframe.trackingBodyPart;
+
+                KeyframeChangeTrackEntity.Anchor anchor = trackEntityKeyframe.resolveAnchor();
+                if (anchor != null) {
+                    signature = signature * 31 + Double.doubleToLongBits(anchor.position().x);
+                    signature = signature * 31 + Double.doubleToLongBits(anchor.position().y);
+                    signature = signature * 31 + Double.doubleToLongBits(anchor.position().z);
+                    signature = signature * 31 + Float.floatToIntBits(anchor.yaw());
+                    signature = signature * 31 + Float.floatToIntBits(anchor.pitch());
+                }
+            }
+        }
+        return found ? (signature == 0 ? 1 : signature) : 0;
+    }
+
+    /**
+     * Evaluates the camera at a tick. Returns false when nothing produced a camera there (for example a track-entity
+     * keyframe whose entity has never been in the world).
+     */
+    private static boolean capture(EditorState state, CapturingKeyframeHandler handler, FovCapturingKeyframeHandler fovHandler, float defaultFov, int tick) {
+        handler.position = null;
+        handler.angle = null;
+        fovHandler.fov = defaultFov;
+        state.applyKeyframes(handler, tick);
+        state.applyKeyframes(fovHandler, tick);
+        return handler.position != null && handler.angle != null;
+    }
+
     private static void buildCameraPath(EditorState state, Vector3d offset, CameraPathArgs args, BufferBuilder bufferBuilder) {
         var handler = new CapturingKeyframeHandler();
         var fovHandler = new FovCapturingKeyframeHandler();
         float defaultFov = Minecraft.getInstance().options.fov().get();
 
         if (args.lastCameraTick != -1) {
-            fovHandler.fov = defaultFov;
-            state.applyKeyframes(handler, args.lastCameraTick);
-            state.applyKeyframes(fovHandler, args.lastCameraTick);
-
-            renderCamera(bufferBuilder, handler.position.add(offset, new Vector3d()), handler.angle, fovHandler.fov,
-                getCameraColour(false, false), 1.0f);
+            if (capture(state, handler, fovHandler, defaultFov, args.lastCameraTick)
+                    && com.moulberry.flashback.editor.ui.PathEditor.isTickInVisibleRange(args.lastCameraTick)) {
+                renderCamera(bufferBuilder, handler.position.add(offset, new Vector3d()), handler.angle, fovHandler.fov,
+                    getCameraColour(false, false), 1.0f);
+            }
 
             if (args.lastLastCameraTick != -1) {
-                fovHandler.fov = defaultFov;
-                state.applyKeyframes(handler, args.lastLastCameraTick);
-                state.applyKeyframes(fovHandler, args.lastLastCameraTick);
-
-                renderCamera(bufferBuilder, handler.position.add(offset, new Vector3d()), handler.angle, fovHandler.fov,
-                    getCameraColour(false, false), 0.6f);
+                if (capture(state, handler, fovHandler, defaultFov, args.lastLastCameraTick)
+                        && com.moulberry.flashback.editor.ui.PathEditor.isTickInVisibleRange(args.lastLastCameraTick)) {
+                    renderCamera(bufferBuilder, handler.position.add(offset, new Vector3d()), handler.angle, fovHandler.fov,
+                        getCameraColour(false, false), 0.6f);
+                }
                 renderPath(bufferBuilder, args.lastLastCameraTick, args.lastCameraTick, state, offset, handler, 0.6f);
             }
         }
 
         if (args.nextCameraTick != -1) {
-            fovHandler.fov = defaultFov;
-            state.applyKeyframes(handler, args.nextCameraTick);
-            state.applyKeyframes(fovHandler, args.nextCameraTick);
-
-            renderCamera(bufferBuilder, handler.position.add(offset, new Vector3d()), handler.angle, fovHandler.fov,
-                getCameraColour(false, false), 1.0f);
+            if (capture(state, handler, fovHandler, defaultFov, args.nextCameraTick)
+                    && com.moulberry.flashback.editor.ui.PathEditor.isTickInVisibleRange(args.nextCameraTick)) {
+                renderCamera(bufferBuilder, handler.position.add(offset, new Vector3d()), handler.angle, fovHandler.fov,
+                    getCameraColour(false, false), 1.0f);
+            }
 
             if (args.nextNextCameraTick != -1) {
-                fovHandler.fov = defaultFov;
-                state.applyKeyframes(handler, args.nextNextCameraTick);
-                state.applyKeyframes(fovHandler, args.nextNextCameraTick);
-
-                renderCamera(bufferBuilder, handler.position.add(offset, new Vector3d()), handler.angle, fovHandler.fov,
-                    getCameraColour(false, false), 0.6f);
+                if (capture(state, handler, fovHandler, defaultFov, args.nextNextCameraTick)
+                        && com.moulberry.flashback.editor.ui.PathEditor.isTickInVisibleRange(args.nextNextCameraTick)) {
+                    renderCamera(bufferBuilder, handler.position.add(offset, new Vector3d()), handler.angle, fovHandler.fov,
+                        getCameraColour(false, false), 0.6f);
+                }
                 renderPath(bufferBuilder, args.nextCameraTick, args.nextNextCameraTick, state, offset, handler, 0.6f);
             }
         }
@@ -239,14 +305,23 @@ public class CameraPath {
         int step = (toTick - fromTick) / 2000 + 1;
 
         for (int tick = fromTick; tick <= toTick; tick += step) {
+            handler.position = null;
             editorState.applyKeyframes(handler, tick);
+            if (handler.position == null) {
+                lastPosition = null;
+                continue;
+            }
             Vector3d position = handler.position.add(offset, new Vector3d());
 
             if (lastPosition != null) {
                 double dx = position.x - lastPosition.x;
                 double dy = position.y - lastPosition.y;
                 double dz = position.z - lastPosition.z;
-                float distanceInv = 1f / (float) Math.sqrt(dx*dx + dy*dy + dz*dz);
+                double distanceSq = dx*dx + dy*dy + dz*dz;
+                if (distanceSq < 1e-12) {
+                    continue;
+                }
+                float distanceInv = 1f / (float) Math.sqrt(distanceSq);
                 dx *= distanceInv;
                 dy *= distanceInv;
                 dz *= distanceInv;
@@ -307,12 +382,19 @@ public class CameraPath {
     }
 
     private static boolean isChangeCameraKeyframeType(Class<? extends KeyframeChange> clazz) {
-        return clazz == KeyframeChangeCameraPosition.class || clazz == KeyframeChangeCameraPositionOrbit.class;
+        return clazz == KeyframeChangeCameraPosition.class || clazz == KeyframeChangeCameraPositionOrbit.class
+            || clazz == KeyframeChangeTrackEntity.class;
     }
 
     private static class CapturingKeyframeHandler implements KeyframeHandler {
         private Vector3d position;
         private Quaterniond angle;
+
+        @Override
+        public Minecraft getMinecraft() {
+            // Needed by track-entity keyframes, which look up their entity in the client level
+            return Minecraft.getInstance();
+        }
 
         @Override
         public boolean supportsKeyframeChange(Class<? extends KeyframeChange> clazz) {

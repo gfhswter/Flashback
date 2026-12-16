@@ -224,7 +224,15 @@ public class EditorState {
         Set<Class<? extends KeyframeChange>> applied = new HashSet<>();
         Map<Class<? extends KeyframeChange>, KeyframeTrack> maybeApplyLastTick = new HashMap<>();
 
-        updateRealtimeMappingsIfNeeded();
+        // Flashback 3.0: the scene lock is not reentrant. A caller that already holds a read lock (timeline,
+        // path editor) must not make us take the write lock here, or the game freezes forever.
+        if (stamp != 0 && this.sceneLock.validate(stamp)) {
+            if (StampedLock.isWriteLockStamp(stamp)) {
+                this.updateRealtimeMappingsLocked();
+            }
+        } else {
+            updateRealtimeMappingsIfNeeded();
+        }
 
         boolean unlock = false;
         if (!this.sceneLock.validate(stamp)) {
@@ -258,10 +266,54 @@ public class EditorState {
                 }
             }
 
+            // Flashback 3.0: same idea for a track-entity camera vs. an ordinary camera path: when both would move the
+            // camera at this tick, the one whose keyframe started most recently drives it (track entity wins a tie)
+            Boolean trackEntityWins = null;
+            if (keyframeHandler.supportsKeyframeChange(com.moulberry.flashback.keyframe.change.KeyframeChangeTrackEntity.class)) {
+                int trackEntityTick = Integer.MIN_VALUE;
+                int cameraTick = Integer.MIN_VALUE;
+                for (KeyframeTrack keyframeTrack : this.currentScene().keyframeTracks) {
+                    if (!keyframeTrack.enabled) {
+                        continue;
+                    }
+                    Class<? extends KeyframeChange> changeType = keyframeTrack.keyframeType.keyframeChangeType();
+                    boolean isTrackEntity = changeType == com.moulberry.flashback.keyframe.change.KeyframeChangeTrackEntity.class;
+                    if (!isTrackEntity && !isPlainCameraPositionChange(changeType)) {
+                        continue;
+                    }
+                    if (!keyframeTrack.keyframeType.supportsHandler(keyframeHandler)) {
+                        continue;
+                    }
+                    int floor = activeFloorTick(keyframeTrack, tick, keyframeHandler.alwaysApplyLastKeyframe());
+                    if (floor == Integer.MIN_VALUE) {
+                        continue;
+                    }
+                    if (isTrackEntity) {
+                        trackEntityTick = Math.max(trackEntityTick, floor);
+                    } else {
+                        cameraTick = Math.max(cameraTick, floor);
+                    }
+                }
+                if (trackEntityTick != Integer.MIN_VALUE && cameraTick != Integer.MIN_VALUE) {
+                    trackEntityWins = trackEntityTick >= cameraTick;
+                }
+            }
+
             for (KeyframeTrack keyframeTrack : this.currentScene().keyframeTracks) {
                 // Ignore lines that are disabled
                 if (!keyframeTrack.enabled) {
                     continue;
+                }
+
+                if (trackEntityWins != null) {
+                    Class<? extends KeyframeChange> changeType = keyframeTrack.keyframeType.keyframeChangeType();
+                    boolean isTrackEntity = changeType == com.moulberry.flashback.keyframe.change.KeyframeChangeTrackEntity.class;
+                    if (isTrackEntity && !trackEntityWins) {
+                        continue;
+                    }
+                    if (!isTrackEntity && trackEntityWins && isPlainCameraPositionChange(changeType)) {
+                        continue;
+                    }
                 }
 
                 if (spectateWins != null) {
@@ -332,17 +384,53 @@ public class EditorState {
         }
     }
 
+    private static boolean isPlainCameraPositionChange(Class<? extends KeyframeChange> clazz) {
+        return clazz == com.moulberry.flashback.keyframe.change.KeyframeChangeCameraPosition.class
+            || clazz == com.moulberry.flashback.keyframe.change.KeyframeChangeCameraPositionOrbit.class;
+    }
+
+    /**
+     * The tick of the keyframe that drives this track at the given tick, or Integer.MIN_VALUE when the track would
+     * not produce anything there (before its first keyframe, or after its last one unless that one is held).
+     */
+    private static int activeFloorTick(KeyframeTrack keyframeTrack, float tick, boolean alwaysApplyLastKeyframe) {
+        var floorEntry = keyframeTrack.keyframesByTick.floorEntry((int) Math.floor(tick));
+        if (floorEntry == null) {
+            return Integer.MIN_VALUE;
+        }
+        int floor = floorEntry.getKey();
+        if (alwaysApplyLastKeyframe || tick == floor || keyframeTrack.keyframesByTick.higherKey(floor) != null) {
+            return floor;
+        }
+        if (floorEntry.getValue().interpolationType().rightSide == com.moulberry.flashback.keyframe.interpolation.SidedInterpolationType.HOLD) {
+            return floor;
+        }
+        return Integer.MIN_VALUE;
+    }
+
     private static boolean isCameraPositionChange(Class<? extends KeyframeChange> clazz) {
         return clazz == com.moulberry.flashback.keyframe.change.KeyframeChangeCameraPosition.class
             || clazz == com.moulberry.flashback.keyframe.change.KeyframeChangeCameraPositionOrbit.class
             || clazz == com.moulberry.flashback.keyframe.change.KeyframeChangeTrackEntity.class;
     }
 
-    private void updateRealtimeMappingsIfNeeded() {
+    private void updateRealtimeMappingsLocked() {
+        if (!Flashback.getConfig().keyframes.useRealtimeInterpolation) {
+            this.lastRealTimeMappingModCount = this.modCount;
+            this.realTimeMapping = null;
+        } else if (this.realTimeMapping == null || this.lastRealTimeMappingModCount != this.modCount) {
+            this.calculateRealtimeMappings();
+        }
+    }
+
+    public void updateRealtimeMappingsIfNeeded() {
         long stamp = this.sceneLock.readLock();
         try {
             FlashbackConfigV1 config = Flashback.getConfig();
             if (!config.keyframes.useRealtimeInterpolation) {
+                if (this.realTimeMapping == null) {
+                    return;
+                }
                 this.sceneLock.unlock(stamp);
                 stamp = this.sceneLock.writeLock();
 

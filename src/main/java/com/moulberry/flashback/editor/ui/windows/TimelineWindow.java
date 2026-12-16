@@ -99,6 +99,9 @@ public class TimelineWindow {
     private static boolean copyRelativeToPitch = false;
 
     private static float mouseX;
+    // Flashback 3.0: dragging the visible camera range on the ruler (0 none, 1 left edge, 2 right edge, 3 creating)
+    private static int visibleRangeDrag = 0;
+    private static int visibleRangeAnchor = 0;
     private static float mouseY;
     private static int timelineOffset;
     private static int minTicks;
@@ -371,6 +374,7 @@ public class TimelineWindow {
 
         renderExportBar(drawList);
         renderSeparators(minorsPerMajor, x, middleX, minorSeparatorWidth, errorOffset, width, drawList, y, timestampHeight, middleY, minTicks, ticksPerMinor, showSubSeconds, majorSeparatorHeight, minorSeparatorHeight);
+        renderVisibleRange(drawList);
 
         // render markers
         ReplayMarker hoveredMarker = null;
@@ -572,6 +576,7 @@ public class TimelineWindow {
             }
 
             handleKeyPresses(replayServer, cursorTicks, totalTicks);
+            updateVisibleRangeDrag(totalTicks);
 
             boolean leftClicked = ImGui.isMouseClicked(ImGuiMouseButton.Left);
             boolean rightClicked = ImGui.isMouseClicked(ImGuiMouseButton.Right);
@@ -595,7 +600,8 @@ public class TimelineWindow {
                         player.setDeltaMovement(Vec3.ZERO);
                     }
                 }
-            } else if (mouseX < x + width - 2 && (leftClicked || rightClicked)) {
+            } else if (mouseX < x + width - 2 && mouseY >= y && mouseY < y + height && (leftClicked || rightClicked)) {
+                // Flashback 3.0: only clicks on the timeline itself, a click in the 3D view must not clear the selection
                 handleClick(replayServer, totalTicks, contentY);
                 if (leftClicked) {
                     draggingMouseButton = ImGuiMouseButton.Left;
@@ -772,9 +778,9 @@ public class TimelineWindow {
 
         boolean pressedDelete = ImGui.isKeyPressed(GLFW.GLFW_KEY_DELETE, false) || ImGui.isKeyPressed(GLFW.GLFW_KEY_BACKSPACE, false);
 
-        // Flashback 3.0: Space plays/pauses unless the game view has focus (then it flies the camera up)
+        // Flashback 3.0: Space plays/pauses unless the camera is being flown (left mouse held), then it flies up
         boolean pressedSpace = ImGuiHelper.isGlfwBindingClicked(GLFW.GLFW_KEY_SPACE, false) && !ReplayUI.getIO().getWantTextInput()
-            && !ReplayUI.isMovingCamera() && !ReplayUI.isMainFrameActive() && !ReplayUI.getIO().getKeyCtrl() && !ReplayUI.getIO().getKeyShift() && !ReplayUI.getIO().getKeyAlt();
+            && !ReplayUI.isMovingCamera() && !ReplayUI.getIO().getKeyCtrl() && !ReplayUI.getIO().getKeyShift() && !ReplayUI.getIO().getKeyAlt();
         if (Keybinds.PAUSE.isPressed(false) || pressedSpace) {
             togglePaused(replayServer);
         }
@@ -1147,6 +1153,32 @@ public class TimelineWindow {
         }
 
         // Timeline
+        if (mouseY > y && mouseY < y + timestampHeight && mouseX > x + middleX && mouseX < x + width) {
+            // Flashback 3.0: the visible camera range lives on the time labels strip
+            int tick = Math.max(0, Math.min(totalTicks, timelineXToReplayTick(mouseX - x)));
+            if (leftClicked && ReplayUI.getIO().getKeyShift()) {
+                visibleRangeDrag = 3;
+                visibleRangeAnchor = tick;
+                com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart = tick;
+                com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd = tick;
+                return;
+            }
+            if (com.moulberry.flashback.editor.ui.PathEditor.hasVisibleRange()) {
+                float startX = x + replayTickToTimelineX(com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart);
+                float endX = x + replayTickToTimelineX(com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd);
+                if (leftClicked && Math.abs(mouseX - startX) <= 6) {
+                    visibleRangeDrag = 1;
+                    return;
+                } else if (leftClicked && Math.abs(mouseX - endX) <= 6) {
+                    visibleRangeDrag = 2;
+                    return;
+                } else if (rightClicked && mouseX >= startX - 6 && mouseX <= endX + 6) {
+                    com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart = -1;
+                    com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd = -1;
+                    return;
+                }
+            }
+        }
         if (mouseY > y && mouseY < y + middleY && mouseX > x + middleX && mouseX < x + width) {
             if (editorScene.exportStartTicks >= 0 && editorScene.exportEndTicks >= 0 && mouseY > y + timestampHeight) {
                 int exportStartX = replayTickToTimelineX(editorScene.exportStartTicks);
@@ -1463,6 +1495,16 @@ public class TimelineWindow {
             }
             upgradeToSceneWrite();
             editorScene.setKeyframe(selectedTrackIndex, cursorTicks, new FOVKeyframe(fov));
+            editorState.markDirty();
+        } else if (keyframeType == com.moulberry.flashback.keyframe.types.TrackEntityKeyframeType.INSTANCE) {
+            // Flashback 3.0: capture the current free camera shot, stored relative to the tracked entity
+            Keyframe trackEntityKeyframe = com.moulberry.flashback.keyframe.types.TrackEntityKeyframeType.createFromCamera(keyframeTrack, cursorTicks);
+            if (trackEntityKeyframe == null) {
+                ReplayUI.setInfoOverlay(I18n.get("flashback.track_entity.no_entity"));
+                return;
+            }
+            upgradeToSceneWrite();
+            editorScene.setKeyframe(selectedTrackIndex, cursorTicks, trackEntityKeyframe);
             editorState.markDirty();
         } else {
             createNewKeyframe(selectedTrackIndex, cursorTicks, keyframeType, keyframeTrack);
@@ -2454,6 +2496,11 @@ public class TimelineWindow {
         upgradeToSceneWrite();
 
         Keyframe keyframe = keyframeType.createDirect();
+        if (keyframe == null && keyframeType == com.moulberry.flashback.keyframe.types.TrackEntityKeyframeType.INSTANCE) {
+            // Flashback 3.0: capture the current free camera shot relative to the tracked entity. Falls back to the
+            // popup when the track is empty and there's no entity to attach to.
+            keyframe = com.moulberry.flashback.keyframe.types.TrackEntityKeyframeType.createFromCamera(keyframeTrack, tick);
+        }
         if (keyframe != null) {
             if (keyframeType == CameraKeyframeType.INSTANCE) {
                 lastKeyframeTrackCameraWasAddedTo = editorScene.keyframeTracks.get(trackIndex);
@@ -2514,6 +2561,50 @@ public class TimelineWindow {
             drawList.addTriangleFilled(x + cursorX, y + middleY, x + cursorX - size*2, y + timestampHeight + size,
                 x + cursorX + size*2, y + timestampHeight + size, colour);
             drawList.addRectFilled(x + cursorX -1, y + middleY -2, x + cursorX +1, y + height - zoomBarHeight, colour);
+        }
+    }
+
+    private static void updateVisibleRangeDrag(int totalTicks) {
+        if (visibleRangeDrag == 0) {
+            return;
+        }
+        int tick = Math.max(0, Math.min(totalTicks, timelineXToReplayTick(mouseX - x)));
+        switch (visibleRangeDrag) {
+            case 1 -> com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart = tick;
+            case 2 -> com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd = tick;
+            default -> {
+                com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart = Math.min(visibleRangeAnchor, tick);
+                com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd = Math.max(visibleRangeAnchor, tick);
+            }
+        }
+        if (com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart > com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd) {
+            int swap = com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart;
+            com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart = com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd;
+            com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd = swap;
+            visibleRangeDrag = visibleRangeDrag == 1 ? 2 : visibleRangeDrag == 2 ? 1 : 3;
+        }
+        if (!ImGui.isMouseDown(ImGuiMouseButton.Left)) {
+            visibleRangeDrag = 0;
+            if (!com.moulberry.flashback.editor.ui.PathEditor.hasVisibleRange()) {
+                com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart = -1;
+                com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd = -1;
+            }
+        }
+    }
+
+    private static void renderVisibleRange(ImDrawList drawList) {
+        boolean hoveringStrip = mouseY > y && mouseY < y + timestampHeight && mouseX > x + middleX && mouseX < x + width;
+        if (com.moulberry.flashback.editor.ui.PathEditor.hasVisibleRange() || visibleRangeDrag == 3) {
+            float startX = x + replayTickToTimelineX(Math.max(0, com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart));
+            float endX = x + replayTickToTimelineX(Math.max(0, com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd));
+            drawList.addRectFilled(startX, y, endX, y + timestampHeight, 0x50FF9020);
+            drawList.addLine(startX, y, startX, y + timestampHeight, 0xFFFF9020, 3);
+            drawList.addLine(endX, y, endX, y + timestampHeight, 0xFFFF9020, 3);
+            if (hoveringStrip && visibleRangeDrag == 0 && mouseX >= startX - 6 && mouseX <= endX + 6) {
+                ImGui.setTooltip(I18n.get("flashback.visible_range.edit_hint"));
+            }
+        } else if (hoveringStrip && ReplayUI.getIO().getKeyShift()) {
+            ImGui.setTooltip(I18n.get("flashback.visible_range.create_hint"));
         }
     }
 

@@ -683,8 +683,8 @@ public class CustomImGuiImplGlfw {
         var keyEvent = new KeyEvent(key, scancode, mods);
 
         // Flashback 3.0: Space plays/pauses the replay like in a video editor. It only flies the camera up
-        // after the game view was clicked (it has focus) or while the camera is being flown
-        if (key == GLFW_KEY_SPACE && !ReplayUI.isMovingCamera() && !ReplayUI.isMainFrameActive()) {
+        // while the camera is being flown (left mouse button held on the game view)
+        if (key == GLFW_KEY_SPACE && !ReplayUI.isMovingCamera()) {
             return false;
         }
 

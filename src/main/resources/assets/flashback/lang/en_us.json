@@ -563,5 +563,20 @@
   "flashback.inspector.fov_none": "Moving the slider adds an FOV keyframe at this tick",
   "flashback.inspector.tick_taken": "There is already a keyframe at tick %d",
   "flashback.dual_camera.vertical": "9:16",
-  "flashback.dual_camera.vertical_tooltip": "Vertical 9:16 preview and export (TikTok). Untick to go back to the normal aspect ratio."
+  "flashback.dual_camera.vertical_tooltip": "Vertical 9:16 preview and export (TikTok). Untick to go back to the normal aspect ratio.",
+  "flashback.visible_range.create_hint": "Drag to pick a range: only cameras from this time stay visible in the world",
+  "flashback.visible_range.edit_hint": "Visible camera range · drag an edge to change it · right click: remove the range",
+  "flashback.track_entity.attached": "Attached camera shot",
+  "flashback.track_entity.attached_tooltip": "On: the keyframe is a normal camera shot that rides along with the entity. The offset is in the entity's own frame (left, up, forward) and turns with it.\nOff: the original Track Entity maths (camera looks along the entity's view, with a view offset).",
+  "flashback.track_entity.offset": "Offset (left, up, forward)",
+  "flashback.track_entity.yaw": "Yaw relative to entity",
+  "flashback.track_entity.set_from_camera": "Set from current camera",
+  "flashback.track_entity.set_from_camera_tooltip": "Replaces this keyframe's shot with what the free camera sees right now, stored relative to the entity",
+  "flashback.track_entity.pick_looked_at": "Use entity in front of camera",
+  "flashback.track_entity.pick_looked_at_tooltip": "Point the free camera at a player or mob and click to track it",
+  "flashback.track_entity.capture_camera": "Capture the current camera view",
+  "flashback.track_entity.capture_camera_tooltip": "The keyframe keeps the shot you see now, attached to the entity. Untick to type the offsets by hand.",
+  "flashback.track_entity.entity_name": "Tracking: %s",
+  "flashback.track_entity.entity_missing": "The tracked entity isn't in the world at this moment",
+  "flashback.track_entity.no_entity": "No entity to track. Point the camera at a player or mob and press the key again, or add the first keyframe with the + button."
 }

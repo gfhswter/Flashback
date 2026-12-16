@@ -516,5 +516,20 @@
   "flashback.inspector.fov_none": "Ruszenie suwaka doda keyframe FOV w tej klatce",
   "flashback.inspector.tick_taken": "Na ticku %d już jest keyframe",
   "flashback.dual_camera.vertical": "9:16",
-  "flashback.dual_camera.vertical_tooltip": "Podgląd i eksport w pionie 9:16 (TikTok). Odznacz, żeby wrócić do zwykłych proporcji."
+  "flashback.dual_camera.vertical_tooltip": "Podgląd i eksport w pionie 9:16 (TikTok). Odznacz, żeby wrócić do zwykłych proporcji.",
+  "flashback.visible_range.create_hint": "Przeciągnij, żeby wybrać zakres: w świecie zostaną widoczne tylko kamery z tego czasu",
+  "flashback.visible_range.edit_hint": "Zakres widocznych kamer · przeciągnij krawędź, żeby zmienić · prawy klik: usuń zakres",
+  "flashback.track_entity.attached": "Ujęcie przyczepione do bytu",
+  "flashback.track_entity.attached_tooltip": "Włączone: keyframe to zwykłe ujęcie kamery, które jedzie razem z bytem. Przesunięcie jest liczone względem bytu (lewo, góra, przód) i obraca się razem z nim.\nWyłączone: stara matematyka śledzenia bytu (kamera patrzy tam, gdzie byt, z różnicą widoku).",
+  "flashback.track_entity.offset": "Przesunięcie (lewo, góra, przód)",
+  "flashback.track_entity.yaw": "Kąt poziomy względem bytu",
+  "flashback.track_entity.set_from_camera": "Ustaw z obecnej kamery",
+  "flashback.track_entity.set_from_camera_tooltip": "Zastępuje ujęcie tego keyframe'a tym, co teraz widzi wolna kamera, zapisane względem bytu",
+  "flashback.track_entity.pick_looked_at": "Użyj bytu przed kamerą",
+  "flashback.track_entity.pick_looked_at_tooltip": "Wyceluj wolną kamerą w gracza albo moba i kliknij, żeby go śledzić",
+  "flashback.track_entity.capture_camera": "Zapisz obecny widok kamery",
+  "flashback.track_entity.capture_camera_tooltip": "Keyframe zapamięta ujęcie, które teraz widzisz, przyczepione do bytu. Odznacz, żeby wpisać przesunięcia ręcznie.",
+  "flashback.track_entity.entity_name": "Śledzony: %s",
+  "flashback.track_entity.entity_missing": "Śledzonego bytu nie ma teraz w świecie",
+  "flashback.track_entity.no_entity": "Nie ma bytu do śledzenia. Wyceluj kamerą w gracza albo moba i naciśnij klawisz jeszcze raz, albo dodaj pierwszy keyframe przyciskiem +."
 }
