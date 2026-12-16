@@ -7,6 +7,9 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
+import com.moulberry.flashback.combo_options.SpectateFollow;
+import com.moulberry.flashback.editor.ui.ImGuiHelper;
+import com.moulberry.flashback.editor.ui.SpectateEntityPicker;
 import com.moulberry.flashback.keyframe.Keyframe;
 import com.moulberry.flashback.keyframe.KeyframeType;
 import com.moulberry.flashback.keyframe.change.KeyframeChange;
@@ -14,10 +17,8 @@ import com.moulberry.flashback.keyframe.change.KeyframeChangeSpectate;
 import com.moulberry.flashback.keyframe.interpolation.InterpolationType;
 import com.moulberry.flashback.keyframe.types.SpectateKeyframeType;
 import imgui.moulberry90.ImGui;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
+import imgui.moulberry90.flag.ImGuiSliderFlags;
 import net.minecraft.client.resources.language.I18n;
-import net.minecraft.world.entity.Entity;
 
 import java.lang.reflect.Type;
 import java.util.Map;
@@ -31,23 +32,28 @@ public class SpectateKeyframe extends Keyframe {
 
     public static final float DEFAULT_DISTANCE = 4.0f;
     public static final float DEFAULT_PITCH = 20.0f;
+    public static final float MIN_DISTANCE = 0.5f;
+    public static final float MAX_DISTANCE = 50.0f;
 
     public UUID target;
     public boolean thirdPerson;
     public float distance;
     public float yawOffset;
     public float pitchAngle;
+    /** What the third person camera turns with. */
+    public SpectateFollow follow;
 
-    public SpectateKeyframe(UUID target, boolean thirdPerson, float distance, float yawOffset, float pitchAngle) {
-        this(target, thirdPerson, distance, yawOffset, pitchAngle, InterpolationType.HOLD);
+    public SpectateKeyframe(UUID target, boolean thirdPerson, float distance, float yawOffset, float pitchAngle, SpectateFollow follow) {
+        this(target, thirdPerson, distance, yawOffset, pitchAngle, follow, InterpolationType.HOLD);
     }
 
-    public SpectateKeyframe(UUID target, boolean thirdPerson, float distance, float yawOffset, float pitchAngle, InterpolationType interpolationType) {
+    public SpectateKeyframe(UUID target, boolean thirdPerson, float distance, float yawOffset, float pitchAngle, SpectateFollow follow, InterpolationType interpolationType) {
         this.target = target;
         this.thirdPerson = thirdPerson;
         this.distance = distance;
         this.yawOffset = yawOffset;
         this.pitchAngle = pitchAngle;
+        this.follow = follow == null ? SpectateFollow.HEAD : follow;
         this.interpolationType(interpolationType);
     }
 
@@ -58,20 +64,15 @@ public class SpectateKeyframe extends Keyframe {
 
     @Override
     public Keyframe copy() {
-        return new SpectateKeyframe(this.target, this.thirdPerson, this.distance, this.yawOffset, this.pitchAngle, this.interpolationType());
+        return new SpectateKeyframe(this.target, this.thirdPerson, this.distance, this.yawOffset, this.pitchAngle, this.follow, this.interpolationType());
     }
 
     @Override
     public void renderEditKeyframe(Consumer<Consumer<Keyframe>> update) {
-        String name = this.target.toString();
-        ClientLevel level = Minecraft.getInstance().level;
-        if (level != null) {
-            Entity entity = level.getEntities().get(this.target);
-            if (entity != null) {
-                name = entity.getName().getString();
-            }
+        UUID picked = SpectateEntityPicker.render(this.target);
+        if (picked != null && !picked.equals(this.target)) {
+            update.accept(keyframe -> ((SpectateKeyframe) keyframe).target = picked);
         }
-        ImGui.textUnformatted(I18n.get("flashback.spectate_keyframe.target", name));
 
         if (ImGui.radioButton(I18n.get("flashback.spectate_keyframe.first_person"), !this.thirdPerson) && this.thirdPerson) {
             update.accept(keyframe -> ((SpectateKeyframe) keyframe).thirdPerson = false);
@@ -82,9 +83,18 @@ public class SpectateKeyframe extends Keyframe {
         }
 
         if (this.thirdPerson) {
+            // One click angles, the sliders below fine tune them
+            this.renderAnglePreset(update, "flashback.spectate_keyframe.preset.back", 0.0f, DEFAULT_PITCH);
+            ImGui.sameLine();
+            this.renderAnglePreset(update, "flashback.spectate_keyframe.preset.front", 180.0f, DEFAULT_PITCH);
+            ImGui.sameLine();
+            this.renderAnglePreset(update, "flashback.spectate_keyframe.preset.side", 90.0f, 10.0f);
+            ImGui.sameLine();
+            this.renderAnglePreset(update, "flashback.spectate_keyframe.preset.top", 0.0f, 85.0f);
+
             float[] input = new float[]{this.distance};
             ImGui.setNextItemWidth(160);
-            if (ImGui.sliderFloat(I18n.get("flashback.spectate_keyframe.distance"), input, 1.0f, 20.0f, "%.1f") && input[0] != this.distance) {
+            if (ImGui.sliderFloat(I18n.get("flashback.spectate_keyframe.distance"), input, MIN_DISTANCE, MAX_DISTANCE, "%.1f", ImGuiSliderFlags.Logarithmic) && input[0] != this.distance) {
                 update.accept(keyframe -> ((SpectateKeyframe) keyframe).distance = input[0]);
             }
             input[0] = this.yawOffset;
@@ -97,12 +107,28 @@ public class SpectateKeyframe extends Keyframe {
             if (ImGui.sliderFloat(I18n.get("flashback.spectate_keyframe.pitch"), input, -89.0f, 89.0f, "%.0f°") && input[0] != this.pitchAngle) {
                 update.accept(keyframe -> ((SpectateKeyframe) keyframe).pitchAngle = input[0]);
             }
+
+            ImGui.setNextItemWidth(160);
+            SpectateFollow newFollow = ImGuiHelper.enumCombo(I18n.get("flashback.spectate_keyframe.follow"), this.follow);
+            if (newFollow != this.follow) {
+                update.accept(keyframe -> ((SpectateKeyframe) keyframe).follow = newFollow);
+            }
+            ImGuiHelper.tooltip(I18n.get("flashback.spectate_keyframe.follow_tooltip"));
+        }
+    }
+
+    private void renderAnglePreset(Consumer<Consumer<Keyframe>> update, String key, float yawOffset, float pitchAngle) {
+        if (ImGui.smallButton(I18n.get(key) + "##" + key)) {
+            update.accept(keyframe -> {
+                ((SpectateKeyframe) keyframe).yawOffset = yawOffset;
+                ((SpectateKeyframe) keyframe).pitchAngle = pitchAngle;
+            });
         }
     }
 
     @Override
     public KeyframeChange createChange() {
-        return new KeyframeChangeSpectate(this.target, this.thirdPerson, this.distance, this.yawOffset, this.pitchAngle);
+        return new KeyframeChangeSpectate(this.target, this.thirdPerson, this.distance, this.yawOffset, this.pitchAngle, this.follow);
     }
 
     @Override
@@ -124,7 +150,14 @@ public class SpectateKeyframe extends Keyframe {
             float distance = jsonObject.has("distance") ? jsonObject.get("distance").getAsFloat() : DEFAULT_DISTANCE;
             float yawOffset = jsonObject.has("yaw_offset") ? jsonObject.get("yaw_offset").getAsFloat() : 0.0f;
             float pitchAngle = jsonObject.has("pitch") ? jsonObject.get("pitch").getAsFloat() : DEFAULT_PITCH;
-            return new SpectateKeyframe(target, thirdPerson, distance, yawOffset, pitchAngle, InterpolationType.HOLD);
+            // Missing in keyframes saved before this option existed: those turned with the head
+            SpectateFollow follow = SpectateFollow.HEAD;
+            if (jsonObject.has("follow")) {
+                try {
+                    follow = SpectateFollow.valueOf(jsonObject.get("follow").getAsString());
+                } catch (IllegalArgumentException ignored) {}
+            }
+            return new SpectateKeyframe(target, thirdPerson, distance, yawOffset, pitchAngle, follow, InterpolationType.HOLD);
         }
 
         @Override
@@ -135,6 +168,7 @@ public class SpectateKeyframe extends Keyframe {
             jsonObject.addProperty("distance", src.distance);
             jsonObject.addProperty("yaw_offset", src.yawOffset);
             jsonObject.addProperty("pitch", src.pitchAngle);
+            jsonObject.addProperty("follow", src.follow.name());
             jsonObject.addProperty("type", "spectate");
             jsonObject.add("interpolation_type", context.serialize(src.interpolationType()));
             return jsonObject;

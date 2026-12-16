@@ -975,7 +975,12 @@ public class ReplayUI {
                 if (Minecraft.getInstance().player == Minecraft.getInstance().getCameraEntity()) {
                     Minecraft.getInstance().player.setDeltaMovement(Vec3.ZERO);
                 }
-                setSelectedEntity(entityHitResult.getEntity().getUUID());
+                Entity clicked = entityHitResult.getEntity();
+                if (clicked instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragonPart dragonPart) {
+                    // Flashback 3.0: the parts aren't entities of their own, select the dragon
+                    clicked = dragonPart.parentMob;
+                }
+                setSelectedEntity(clicked.getUUID());
                 openSelectedEntityPopup = true;
             }
             return;

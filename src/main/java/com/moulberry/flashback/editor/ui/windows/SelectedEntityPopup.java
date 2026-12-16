@@ -12,6 +12,7 @@ import com.moulberry.flashback.editor.ui.ReplayUI;
 import com.moulberry.flashback.exporting.AsyncFileDialogs;
 import com.moulberry.flashback.skins.SkinDisguises;
 import com.moulberry.flashback.state.EditorState;
+import com.moulberry.flashback.visuals.SpectateCamera;
 import imgui.moulberry90.ImGui;
 import imgui.moulberry90.type.ImString;
 import net.fabricmc.loader.api.FabricLoader;
@@ -34,6 +35,7 @@ import net.minecraft.world.scores.Objective;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 import net.minecraft.world.scores.Team;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Path;
@@ -65,6 +67,23 @@ public class SelectedEntityPopup {
         }
     }
 
+    private static @Nullable SpectateCamera.View renderSpectateViewButtons(String id) {
+        SpectateCamera.View view = null;
+        ImGui.sameLine();
+        if (ImGui.button(I18n.get("flashback.spectate_keyframe.first_person") + "##1st" + id)) {
+            view = SpectateCamera.View.FIRST_PERSON;
+        }
+        ImGui.sameLine();
+        if (ImGui.button(I18n.get("flashback.spectate_keyframe.third_person") + "##3rd" + id)) {
+            view = SpectateCamera.View.THIRD_PERSON;
+        }
+        ImGui.sameLine();
+        if (ImGui.button(I18n.get("flashback.spectate_keyframe.front") + "##Front" + id)) {
+            view = SpectateCamera.View.FRONT;
+        }
+        return view;
+    }
+
     public static void render(Entity entity, EditorState editorState) {
         UUID uuid = entity.getUUID();
         ImGui.textUnformatted(I18n.get("flashback.entity_label", uuid));
@@ -75,11 +94,6 @@ public class SelectedEntityPopup {
             Minecraft.getInstance().getCameraEntity().lookAt(EntityAnchorArgument.Anchor.EYES, entity.getEyePosition());
         }
         ImGui.sameLine();
-        if (ImGui.button(I18n.get("flashback.spectate"))) {
-            Minecraft.getInstance().player.connection.sendCommand("spectate " + entity.getUUID());
-            ImGui.closeCurrentPopup();
-        }
-        ImGui.sameLine();
         if (ImGui.button(I18n.get("flashback.copy_uuid"))) {
             Minecraft.getInstance().keyboardHandler.setClipboard(entity.getUUID().toString());
             ReplayUI.setInfoOverlay("Copied '" + entity.getUUID() + "'");
@@ -87,16 +101,21 @@ public class SelectedEntityPopup {
         }
 
         // Flashback 3.0: spectate this entity from the timeline cursor on (until the next camera/spectate keyframe)
+        // or just look through it now, without touching the timeline
         if (entity != Minecraft.getInstance().player) {
             ImGui.textUnformatted(I18n.get("flashback.spectate_keyframe.add"));
-            ImGui.sameLine();
-            if (ImGui.button(I18n.get("flashback.spectate_keyframe.first_person") + "##SpectateKeyframe1st")) {
-                com.moulberry.flashback.visuals.SpectateCamera.insertKeyframe(entity, false);
+            ImGuiHelper.tooltip(I18n.get("flashback.spectate_keyframe.add_tooltip"));
+            SpectateCamera.View keyframeView = renderSpectateViewButtons("SpectateKeyframe");
+            if (keyframeView != null) {
+                SpectateCamera.insertKeyframe(entity, keyframeView);
                 ImGui.closeCurrentPopup();
             }
-            ImGui.sameLine();
-            if (ImGui.button(I18n.get("flashback.spectate_keyframe.third_person") + "##SpectateKeyframe3rd")) {
-                com.moulberry.flashback.visuals.SpectateCamera.insertKeyframe(entity, true);
+
+            ImGui.textUnformatted(I18n.get("flashback.spectate_live"));
+            ImGuiHelper.tooltip(I18n.get("flashback.spectate_live_tooltip"));
+            SpectateCamera.View liveView = renderSpectateViewButtons("SpectateLive");
+            if (liveView != null) {
+                SpectateCamera.spectateLive(entity, liveView);
                 ImGui.closeCurrentPopup();
             }
         }

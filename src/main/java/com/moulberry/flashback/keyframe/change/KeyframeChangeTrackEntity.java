@@ -80,7 +80,7 @@ public record KeyframeChangeTrackEntity(UUID target, TrackingBodyPart trackingBo
             return lastKnownAnchors.get(key);
         }
 
-        float partialTick = minecraft.deltaTracker.getGameTimeDeltaPartialTick(true);
+        float partialTick = com.moulberry.flashback.visuals.SpectateCamera.partialTick(entity);
 
         Vec3 limbPosition;
         float yaw;

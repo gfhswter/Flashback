@@ -1506,6 +1506,16 @@ public class TimelineWindow {
             upgradeToSceneWrite();
             editorScene.setKeyframe(selectedTrackIndex, cursorTicks, trackEntityKeyframe);
             editorState.markDirty();
+        } else if (keyframeType == com.moulberry.flashback.keyframe.types.SpectateKeyframeType.INSTANCE) {
+            // Flashback 3.0: spectate whoever the camera is pointing at (or keep spectating the same entity)
+            Keyframe spectateKeyframe = com.moulberry.flashback.keyframe.types.SpectateKeyframeType.createFromCamera(keyframeTrack, cursorTicks);
+            if (spectateKeyframe == null) {
+                ReplayUI.setInfoOverlay(I18n.get("flashback.spectate_keyframe.no_entity"));
+                return;
+            }
+            upgradeToSceneWrite();
+            editorScene.setKeyframe(selectedTrackIndex, cursorTicks, spectateKeyframe);
+            editorState.markDirty();
         } else {
             createNewKeyframe(selectedTrackIndex, cursorTicks, keyframeType, keyframeTrack);
         }
@@ -2500,6 +2510,10 @@ public class TimelineWindow {
             // Flashback 3.0: capture the current free camera shot relative to the tracked entity. Falls back to the
             // popup when the track is empty and there's no entity to attach to.
             keyframe = com.moulberry.flashback.keyframe.types.TrackEntityKeyframeType.createFromCamera(keyframeTrack, tick);
+        }
+        if (keyframe == null && keyframeType == com.moulberry.flashback.keyframe.types.SpectateKeyframeType.INSTANCE) {
+            // Flashback 3.0: falls back to the popup with a list of entities when the camera isn't pointing at one
+            keyframe = com.moulberry.flashback.keyframe.types.SpectateKeyframeType.createFromCamera(keyframeTrack, tick);
         }
         if (keyframe != null) {
             if (keyframeType == CameraKeyframeType.INSTANCE) {

@@ -991,6 +991,7 @@ public class ReplayServer extends IntegratedServer {
         }
 
         this.tryFollowLocalPlayer();
+        com.moulberry.flashback.visuals.SpectateCamera.updateFromServer(this.replayViewers);
 
         // Update first person data
         for (ReplayPlayer replayViewer : this.replayViewers) {

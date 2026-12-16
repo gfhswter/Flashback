@@ -564,6 +564,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
             updateIsInReplay();
 
             AccurateEntityPositionHandler.tick();
+            com.moulberry.flashback.visuals.SpectateCamera.clientTick();
 
             // Fix for camera entity sometimes being incorrect when respawning
             Entity camera = Minecraft.getInstance().getCameraEntity();

@@ -220,6 +220,7 @@ public abstract class MixinMinecraft extends ReentrantBlockableEventLoop<Runnabl
                 }
             } else {
                 EditorStateManager.reset();
+                com.moulberry.flashback.visuals.SpectateCamera.reset();
             }
         }
 
