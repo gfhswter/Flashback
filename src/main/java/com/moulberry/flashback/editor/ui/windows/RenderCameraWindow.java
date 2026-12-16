@@ -112,6 +112,25 @@ public class RenderCameraWindow {
         ImGui.textDisabled("(?)");
         ImGuiHelperTooltip(I18n.get("flashback.path_editor.help"));
 
+        // 9:16 (TikTok) preview: switches the replay to the 9:16 aspect ratio, which the export uses too
+        com.moulberry.flashback.state.EditorState editorState = com.moulberry.flashback.state.EditorStateManager.getCurrent();
+        if (editorState != null) {
+            var visuals = editorState.replayVisuals;
+            boolean vertical = visuals.sizing == com.moulberry.flashback.combo_options.Sizing.CHANGE_ASPECT_RATIO
+                && visuals.changeAspectRatio == com.moulberry.flashback.combo_options.AspectRatio.ASPECT_9_16;
+            ImGui.sameLine();
+            if (ImGui.checkbox(I18n.get("flashback.dual_camera.vertical") + "##Vertical916", vertical)) {
+                if (vertical) {
+                    visuals.sizing = com.moulberry.flashback.combo_options.Sizing.KEEP_ASPECT_RATIO;
+                } else {
+                    visuals.sizing = com.moulberry.flashback.combo_options.Sizing.CHANGE_ASPECT_RATIO;
+                    visuals.changeAspectRatio = com.moulberry.flashback.combo_options.AspectRatio.ASPECT_9_16;
+                }
+                editorState.markDirty();
+            }
+            ImGuiHelperTooltip(I18n.get("flashback.dual_camera.vertical_tooltip"));
+        }
+
         // Leave room at the bottom for the quick keyframe editor
         float quickEditorHeight = ImGui.getFrameHeightWithSpacing() * 3 + ImGui.getStyle().getItemSpacingY() * 2;
         float availableX = ImGui.getContentRegionAvailX();
@@ -128,7 +147,22 @@ public class RenderCameraWindow {
 
         if (DualCamera.enabled && DualCamera.livePreview && view != null && !view.isClosed()) {
             // Keep the free view's aspect ratio (the render target has the same size), letterbox the rest
-            float aspect = (float) renderTarget.width / Math.max(1, renderTarget.height);
+            float targetAspect = (float) renderTarget.width / Math.max(1, renderTarget.height);
+            float aspect = targetAspect;
+            // With a changed aspect ratio (e.g. 9:16) show only the part that ends up in the video
+            float u0 = 0, u1 = 1, v0 = 1, v1 = 0;
+            if (editorState != null && editorState.replayVisuals.sizing == com.moulberry.flashback.combo_options.Sizing.CHANGE_ASPECT_RATIO) {
+                aspect = editorState.replayVisuals.changeAspectRatio.aspectRatio();
+                if (aspect < targetAspect) {
+                    float keep = aspect / targetAspect;
+                    u0 = (1 - keep) / 2;
+                    u1 = 1 - u0;
+                } else if (aspect > targetAspect) {
+                    float keep = targetAspect / aspect;
+                    v1 = (1 - keep) / 2;
+                    v0 = 1 - v1;
+                }
+            }
             float imageWidth = availableX;
             float imageHeight = imageWidth / aspect;
             if (imageHeight > availableY) {
@@ -140,7 +174,7 @@ public class RenderCameraWindow {
 
             long textureId = ReplayUI.imguiRenderer.getTextureId(view);
             // Render targets are stored bottom-up, flip V
-            drawList.addImage(textureId, imageX, imageY, imageX + imageWidth, imageY + imageHeight, 0, 1, 1, 0);
+            drawList.addImage(textureId, imageX, imageY, imageX + imageWidth, imageY + imageHeight, u0, v0, u1, v1);
             drawList.addRect(imageX, imageY, imageX + imageWidth, imageY + imageHeight, 0xFF2090FF, 0, 0, 2);
         } else {
             String message;

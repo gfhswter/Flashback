@@ -682,6 +682,12 @@ public class CustomImGuiImplGlfw {
         var options = Minecraft.getInstance().options;
         var keyEvent = new KeyEvent(key, scancode, mods);
 
+        // Flashback 3.0: Space plays/pauses the replay like in a video editor. It only flies the camera up
+        // after the game view was clicked (it has focus) or while the camera is being flown
+        if (key == GLFW_KEY_SPACE && !ReplayUI.isMovingCamera() && !ReplayUI.isMainFrameActive()) {
+            return false;
+        }
+
         // If any Minecraft keybinds would be triggered while focusing the main frame, pass to minecraft
         if (ReplayUI.isMainFrameActive()) {
             for (KeyMapping keyMapping : options.keyMappings) {

@@ -504,5 +504,17 @@
   "flashback.spectate_keyframe.yaw_offset": "Kąt dookoła",
   "flashback.spectate_keyframe.pitch": "Kąt z góry",
   "flashback.spectate_keyframe.added_first": "Spectate %s w 1. osobie od ticku %d",
-  "flashback.spectate_keyframe.added_third": "Spectate %s w 3. osobie od ticku %d"
+  "flashback.spectate_keyframe.added_third": "Spectate %s w 3. osobie od ticku %d",
+  "flashback.inspector": "Inspektor",
+  "flashback.inspector.nothing_selected": "Nic nie jest zaznaczone. Kliknij keyframe na osi czasu albo żółtą ramkę kamery w świecie, a jego ustawienia pojawią się tutaj.",
+  "flashback.inspector.n_selected": "Zaznaczone: %d (zmiany idą do wszystkich)",
+  "flashback.inspector.time": "Czas (tick, Enter zatwierdza)",
+  "flashback.inspector.time_seconds": "= %.2f s",
+  "flashback.inspector.time_multiple": "Czas: zaznacz jeden keyframe, żeby go przesunąć",
+  "flashback.inspector.go_to": "Przejdź do tej klatki",
+  "flashback.inspector.fov_keyframe": "FOV jest zapisany w keyframe'ie FOV w tej samej klatce",
+  "flashback.inspector.fov_none": "Ruszenie suwaka doda keyframe FOV w tej klatce",
+  "flashback.inspector.tick_taken": "Na ticku %d już jest keyframe",
+  "flashback.dual_camera.vertical": "9:16",
+  "flashback.dual_camera.vertical_tooltip": "Podgląd i eksport w pionie 9:16 (TikTok). Odznacz, żeby wrócić do zwykłych proporcji."
 }

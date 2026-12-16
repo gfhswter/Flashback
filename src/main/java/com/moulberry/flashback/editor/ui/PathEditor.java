@@ -70,7 +70,12 @@ public class PathEditor {
     private static final int[] AXIS_COLOURS = {0xFF4040FF, 0xFF40E040, 0xFFFF7040};
     private static final String[] AXIS_NAMES = {"X", "Y", "Z"};
 
-    private enum Mode { NONE, BOX_SELECT, GRAB, ROTATE, AXIS_DRAG }
+    private enum Mode { NONE, BOX_SELECT, GRAB, ROTATE, AXIS_DRAG, DRAG_MOVE }
+
+    // A click on a camera point that may turn into a drag (move the point by dragging it with the mouse)
+    private static boolean pendingDrag = false;
+    private static float pendingDragX;
+    private static float pendingDragY;
 
     private record Point(int trackIndex, int tick, KeyframeType<?> type, CameraKeyframe keyframe, Vector3d eye) {}
     private record Editing(int trackIndex, int tick, KeyframeType<?> type, CameraKeyframe live, CameraKeyframe original) {}
@@ -126,6 +131,7 @@ public class PathEditor {
 
         if (!usable || (editingState != null && editingState != state)) {
             cancelModal();
+            pendingDrag = false;
             mode = Mode.NONE;
             if (!usable) {
                 return;
@@ -139,7 +145,7 @@ public class PathEditor {
         frameLeft = ImGui.getMainViewport().getPosX() + ReplayUI.frameX;
         frameTop = ImGui.getMainViewport().getPosY() + ReplayUI.frameY;
 
-        boolean modal = mode == Mode.GRAB || mode == Mode.ROTATE || mode == Mode.AXIS_DRAG;
+        boolean modal = mode == Mode.GRAB || mode == Mode.ROTATE || mode == Mode.AXIS_DRAG || mode == Mode.DRAG_MOVE;
 
         long stamp = state.acquireRead();
         try {
@@ -198,15 +204,28 @@ public class PathEditor {
         int hoveredPoint = -1;
         int hoveredAxis = -1;
         if (mode == Mode.NONE && canInteract) {
-            float bestDistance = 9f * 9f;
+            // The whole yellow camera frame drawn in the world can be clicked, not only the dot in its middle
+            float bestScore = Float.MAX_VALUE;
+            Vector3f right = cameraAxis(1, 0, 0);
+            float[] edge = new float[2];
             for (int i = 0; i < points.size(); i++) {
                 if (!pointVisible[i]) continue;
                 float dx = pointScreen[i*2] - mouseX;
                 float dy = pointScreen[i*2+1] - mouseY;
-                float d = dx*dx + dy*dy;
-                if (d < bestDistance) {
-                    bestDistance = d;
-                    hoveredPoint = i;
+                float d = (float) Math.sqrt(dx*dx + dy*dy);
+                float radius = 10f;
+                Vector3d side = new Vector3d(points.get(i).eye()).add(right.x * 0.45, right.y * 0.45, right.z * 0.45);
+                if (project(side, edge)) {
+                    float ex = edge[0] - pointScreen[i*2];
+                    float ey = edge[1] - pointScreen[i*2+1];
+                    radius = Math.max(radius, Math.min(90f, (float) Math.sqrt(ex*ex + ey*ey)));
+                }
+                if (d <= radius) {
+                    float score = d / radius;
+                    if (score < bestScore) {
+                        bestScore = score;
+                        hoveredPoint = i;
+                    }
                 }
             }
 
@@ -235,13 +254,33 @@ public class PathEditor {
                     axisConstraint = hoveredAxis;
                     consumedMouse = true;
                 } else if (hoveredPoint >= 0) {
-                    select(points.get(hoveredPoint), io.getKeyShift());
+                    Point clicked = points.get(hoveredPoint);
+                    // Clicking an already selected point keeps the group, so the whole selection can be dragged
+                    if (io.getKeyShift() || !isSelected(clicked)) {
+                        select(clicked, io.getKeyShift());
+                    }
+                    TimelineWindow.setSelectedTrackIndex(clicked.trackIndex());
+                    pendingDrag = !io.getKeyShift();
+                    pendingDragX = mouseX;
+                    pendingDragY = mouseY;
                     consumedMouse = true;
                 } else if (io.getKeyShift()) {
                     mode = Mode.BOX_SELECT;
                     startMouseX = mouseX;
                     startMouseY = mouseY;
                     consumedMouse = true;
+                }
+            } else if (pendingDrag) {
+                consumedMouse = true;
+                if (!ImGui.isMouseDown(ImGuiMouseButton.Left)) {
+                    pendingDrag = false;
+                } else {
+                    float mdx = mouseX - pendingDragX;
+                    float mdy = mouseY - pendingDragY;
+                    if (mdx*mdx + mdy*mdy > 4f*4f) {
+                        pendingDrag = false;
+                        startModal(Mode.DRAG_MOVE, state, pendingDragX, pendingDragY);
+                    }
                 }
             } else if (canUseKeys) {
                 if (io.getKeyAlt() && ImGuiHelper.isGlfwBindingClicked(GLFW.GLFW_KEY_A, false)) {
@@ -301,7 +340,7 @@ public class PathEditor {
                 drawList.addRect(Math.min(startMouseX, mouseX), Math.min(startMouseY, mouseY),
                     Math.max(startMouseX, mouseX), Math.max(startMouseY, mouseY), 0xC0FFFFFF);
             }
-            if (mode == Mode.GRAB || mode == Mode.ROTATE || mode == Mode.AXIS_DRAG) {
+            if (mode == Mode.GRAB || mode == Mode.ROTATE || mode == Mode.AXIS_DRAG || mode == Mode.DRAG_MOVE) {
                 drawStatus(drawList);
             }
             if (hoveredPoint >= 0) {
@@ -495,7 +534,7 @@ public class PathEditor {
     }
 
     private static void updateModal(EditorState state, ImGuiIO io, float mouseX, float mouseY) {
-        if (mode != Mode.AXIS_DRAG && !io.getWantTextInput()) {
+        if (mode != Mode.AXIS_DRAG && mode != Mode.DRAG_MOVE && !io.getWantTextInput()) {
             if (ImGuiHelper.isGlfwBindingClicked(GLFW.GLFW_KEY_X, false)) {
                 axisConstraint = axisConstraint == 0 ? -1 : 0;
             } else if (ImGuiHelper.isGlfwBindingClicked(GLFW.GLFW_KEY_Y, false)) {
@@ -507,7 +546,7 @@ public class PathEditor {
 
         boolean cancel = ImGui.isMouseClicked(ImGuiMouseButton.Right) || ReplayUI.consumeCancel();
         boolean confirm;
-        if (mode == Mode.AXIS_DRAG) {
+        if (mode == Mode.AXIS_DRAG || mode == Mode.DRAG_MOVE) {
             confirm = !ImGui.isMouseDown(ImGuiMouseButton.Left);
         } else {
             confirm = ImGui.isMouseClicked(ImGuiMouseButton.Left) || ImGui.isKeyPressed(ImGuiKey.Enter) || ImGui.isKeyPressed(ImGuiKey.KeypadEnter);
@@ -807,7 +846,7 @@ public class PathEditor {
             text = I18n.get("flashback.path_editor.status_move", editing.size(), axis,
                 String.format("%.2f, %.2f, %.2f", currentDelta.x, currentDelta.y, currentDelta.z));
         }
-        String hint = I18n.get(mode == Mode.AXIS_DRAG ? "flashback.path_editor.hint_axis_drag" : "flashback.path_editor.hint_modal");
+        String hint = I18n.get(mode == Mode.AXIS_DRAG || mode == Mode.DRAG_MOVE ? "flashback.path_editor.hint_axis_drag" : "flashback.path_editor.hint_modal");
 
         float x = frameLeft + 10;
         float y = frameTop + 10;

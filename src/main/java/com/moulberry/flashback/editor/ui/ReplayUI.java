@@ -124,6 +124,7 @@ public class ReplayUI {
 
         Path path = Flashback.getConfigDirectory().resolve("imgui.ini");
         RenderCameraWindow.needsDockSetup = true;
+        com.moulberry.flashback.editor.ui.windows.InspectorWindow.needsDockSetup = true;
         if (!Files.exists(path)) {
             try {
                 Files.writeString(path, ReplayUIDefaults.LAYOUT);
@@ -133,6 +134,7 @@ public class ReplayUI {
                 String imguiIni = Files.readString(path);
                 // Flashback 3.0: dock the render camera window next to the free view the first time only
                 RenderCameraWindow.needsDockSetup = !imguiIni.contains(RenderCameraWindow.WINDOW_ID);
+                com.moulberry.flashback.editor.ui.windows.InspectorWindow.needsDockSetup = !imguiIni.contains(com.moulberry.flashback.editor.ui.windows.InspectorWindow.WINDOW_ID);
                 boolean modified = false;
                 if (imguiIni.contains("[Window][Timeline]")) {
                     imguiIni = imguiIni.replace("[Window][Timeline]", "[Window][###Timeline]");
@@ -633,6 +635,7 @@ public class ReplayUI {
         ImGui.setNextWindowBgAlpha(0);
         int mainDock = ImGui.dockSpaceOverViewport(0, ImGui.getMainViewport(), ImGuiDockNodeFlags.NoDockingInCentralNode);
         imgui.moulberry90.internal.ImGui.dockBuilderGetCentralNode(mainDock).addLocalFlags(imgui.moulberry90.internal.flag.ImGuiDockNodeFlags.NoTabBar);
+        com.moulberry.flashback.editor.ui.windows.InspectorWindow.setupDock(mainDock);
         RenderCameraWindow.setupDock(mainDock);
 
         isFrameFocused = false;
@@ -891,6 +894,7 @@ public class ReplayUI {
         VisualsWindow.render();
         TimelineWindow.render();
         RenderCameraWindow.render();
+        com.moulberry.flashback.editor.ui.windows.InspectorWindow.render();
         StartExportWindow.render();
         ExportScreenshotWindow.render();
         PreferencesWindow.render();

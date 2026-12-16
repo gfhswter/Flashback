@@ -551,5 +551,17 @@
   "flashback.spectate_keyframe.yaw_offset": "Angle around",
   "flashback.spectate_keyframe.pitch": "Angle from above",
   "flashback.spectate_keyframe.added_first": "Spectating %s in 1st person from tick %d",
-  "flashback.spectate_keyframe.added_third": "Spectating %s in 3rd person from tick %d"
+  "flashback.spectate_keyframe.added_third": "Spectating %s in 3rd person from tick %d",
+  "flashback.inspector": "Inspector",
+  "flashback.inspector.nothing_selected": "Nothing selected. Click a keyframe on the timeline or a yellow camera frame in the world to see its settings here.",
+  "flashback.inspector.n_selected": "%d selected (changes apply to all)",
+  "flashback.inspector.time": "Time (tick, Enter to apply)",
+  "flashback.inspector.time_seconds": "= %.2f s",
+  "flashback.inspector.time_multiple": "Time: select a single keyframe to move it",
+  "flashback.inspector.go_to": "Go to this frame",
+  "flashback.inspector.fov_keyframe": "FOV is stored in the FOV keyframe at the same tick",
+  "flashback.inspector.fov_none": "Moving the slider adds an FOV keyframe at this tick",
+  "flashback.inspector.tick_taken": "There is already a keyframe at tick %d",
+  "flashback.dual_camera.vertical": "9:16",
+  "flashback.dual_camera.vertical_tooltip": "Vertical 9:16 preview and export (TikTok). Untick to go back to the normal aspect ratio."
 }

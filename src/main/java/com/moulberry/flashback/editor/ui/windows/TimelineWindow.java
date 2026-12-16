@@ -772,7 +772,10 @@ public class TimelineWindow {
 
         boolean pressedDelete = ImGui.isKeyPressed(GLFW.GLFW_KEY_DELETE, false) || ImGui.isKeyPressed(GLFW.GLFW_KEY_BACKSPACE, false);
 
-        if (Keybinds.PAUSE.isPressed(false)) {
+        // Flashback 3.0: Space plays/pauses unless the game view has focus (then it flies the camera up)
+        boolean pressedSpace = ImGuiHelper.isGlfwBindingClicked(GLFW.GLFW_KEY_SPACE, false) && !ReplayUI.getIO().getWantTextInput()
+            && !ReplayUI.isMovingCamera() && !ReplayUI.isMainFrameActive() && !ReplayUI.getIO().getKeyCtrl() && !ReplayUI.getIO().getKeyShift() && !ReplayUI.getIO().getKeyAlt();
+        if (Keybinds.PAUSE.isPressed(false) || pressedSpace) {
             togglePaused(replayServer);
         }
         if (ImGui.isKeyPressed(GLFW.GLFW_KEY_LEFT, false)) {

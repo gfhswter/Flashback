@@ -77,9 +77,8 @@ public record MinecraftKeyframeHandler(Minecraft minecraft, boolean renderCamera
 
     @Override
     public void applyFov(float fov) {
-        if (this.renderCameraOnly) {
-            return;
-        }
+        // Flashback 3.0: FOV keyframes also show in the free view in dual camera mode, otherwise changing FOV
+        // looks like it does nothing
 
         EditorState editorState = EditorStateManager.getCurrent();
         if (editorState != null) {
