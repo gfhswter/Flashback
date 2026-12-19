@@ -1,5 +1,8 @@
 package com.moulberry.flashback.editor.ui.windows;
 
+import com.moulberry.flashback.keyframe.impl.OverdubKeyframe;
+import com.moulberry.flashback.keyframe.types.OverdubKeyframeType;
+import com.moulberry.flashback.overdub.OverdubClips;
 import com.moulberry.flashback.keyframe.types.TrackEntityKeyframeType;
 import com.moulberry.flashback.editor.ui.PathEditor;
 import com.moulberry.flashback.Flashback;
@@ -78,6 +81,9 @@ public class TimelineWindow {
     private static boolean grabbedExportBarResizeRight = false;
     private static boolean grabbedPlayback = false;
     private static boolean grabbedKeyframe = false;
+    // Flashback 3.0: the edge of an overdub clip being dragged, which trims the take
+    private record ClipEdge(int trackIndex, int tick, int ticks, boolean start) {}
+    private static ClipEdge grabbedClipEdge = null;
     private static float grabbedKeyframeMouseX = 0;
     private static boolean enableKeyframeMovement = false;
     private static int grabbedKeyframeTick = 0;
@@ -1227,6 +1233,13 @@ public class TimelineWindow {
             if (trackIndex >= 0 && trackIndex < editorScene.keyframeTracks.size()) {
                 KeyframeTrack keyframeTrack = editorScene.keyframeTracks.get(trackIndex);
 
+                ClipEdge clipEdge = leftClicked && !ReplayUI.isCtrlOrCmdDown() ? clipEdgeAt(trackIndex, keyframeTrack) : null;
+                if (clipEdge != null) {
+                    grabbedClipEdge = clipEdge;
+                    selectOnly(keyframeTrack.keyframeType, trackIndex, clipEdge.tick());
+                    return;
+                }
+
                 int tick = timelineXToReplayTick(mouseX - x);
 
                 Map.Entry<Integer, Keyframe> closest = null;
@@ -1447,6 +1460,7 @@ public class TimelineWindow {
         }
 
         ImGui.pushID("QuickEdit");
+        if (keyframe instanceof OverdubKeyframe clip) clip.editTick = tick;
         keyframe.renderEditKeyframe(updateFunction -> applyEditToSelected(keyframe, updateFunction));
         ImGui.popID();
     }
@@ -1532,6 +1546,7 @@ public class TimelineWindow {
             return;
         }
 
+        if (editingKeyframe instanceof OverdubKeyframe clip) clip.editTick = editingKeyframeTick;
         editingKeyframe.renderEditKeyframe(updateFunction -> applyEditToSelected(editingKeyframe, updateFunction));
 
         if (editingKeyframe.keyframeType().allowChangingInterpolationType()) {
@@ -1639,7 +1654,104 @@ public class TimelineWindow {
         }
     }
 
+    /** The edge of an overdub clip under the mouse. A clip too short for both edges is only moved from its start. */
+    private static ClipEdge clipEdgeAt(int trackIndex, KeyframeTrack track) {
+        if (track.keyframeType != OverdubKeyframeType.INSTANCE) {
+            return null;
+        }
+        float tolerance = ReplayUI.scaleUi(5);
+        var entry = track.keyframesByTick.floorEntry(timelineXToReplayTick(mouseX - x + tolerance));
+        if (entry == null || !(entry.getValue() instanceof OverdubKeyframe clip)) {
+            return null;
+        }
+        float startX = x + replayTickToTimelineX(entry.getKey());
+        float endX = x + replayTickToTimelineX(entry.getKey() + clip.durationTicks);
+        if (Math.abs(mouseX - endX) <= tolerance && mouseX - startX >= keyframeSize * 1.5f) {
+            return new ClipEdge(trackIndex, entry.getKey(), clip.durationTicks, false);
+        }
+        if (Math.abs(mouseX - startX) <= tolerance && endX - startX >= keyframeSize * 4f) {
+            return new ClipEdge(trackIndex, entry.getKey(), clip.durationTicks, true);
+        }
+        return null;
+    }
+
+    /** Where the dragged edge is now, on the timeline. Shift snaps to keyframes like everywhere else. */
+    private static int draggedEdgeTick() {
+        int tick = timelineXToReplayTick(mouseX - x);
+        if (ImGui.isKeyDown(GLFW.GLFW_KEY_LEFT_SHIFT) || ImGui.isKeyDown(GLFW.GLFW_KEY_RIGHT_SHIFT)) {
+            int closestTick = findClosestKeyframeForSnap(tick);
+            if (closestTick != -1) {
+                tick = closestTick;
+            }
+        }
+        return Math.max(0, tick);
+    }
+
+    private static void renderClipEdge(ImDrawList drawList, KeyframeTrack track, int trackIndex, int tick, OverdubKeyframe clip, float midY, float lineHeight) {
+        ClipEdge dragged = grabbedClipEdge;
+        if (dragged != null) {
+            if (dragged.trackIndex() != trackIndex || dragged.tick() != tick) {
+                return;
+            }
+            int start = tick;
+            int length;
+            String text;
+            if (dragged.start()) {
+                var trimmed = OverdubClips.draggedStart(track, tick, clip, draggedEdgeTick());
+                start = trimmed.tick();
+                length = trimmed.length();
+                text = I18n.get("flashback.overdub.clip.trim_start_value", String.format(Locale.ROOT, "%.1f", trimmed.skip() / 20f), String.format(Locale.ROOT, "%.1f", length / 20f));
+            } else {
+                length = OverdubClips.clampLength(clip, draggedEdgeTick() - tick);
+                text = I18n.get("flashback.overdub.clip.resize_value", String.format(Locale.ROOT, "%.1f", length / 20f));
+            }
+            float startX = x + replayTickToTimelineX(start);
+            float endX = x + replayTickToTimelineX(start + length);
+            drawList.addRect(startX, midY - keyframeSize, endX, midY + keyframeSize, 0xFFFFAA55, 3, 0, 2);
+            ImGui.setMouseCursor(ImGuiMouseCursor.ResizeEW);
+            ImGuiHelper.drawTooltip(text);
+            return;
+        }
+        if (ImGui.isAnyMouseDown() || !ImGui.isWindowHovered() || Math.abs(mouseY - midY) > lineHeight / 2) {
+            return;
+        }
+        ClipEdge edge = clipEdgeAt(trackIndex, track);
+        if (edge == null || edge.tick() != tick) {
+            return;
+        }
+        float edgeX = x + replayTickToTimelineX(edge.start() ? tick : tick + clip.durationTicks);
+        drawList.addLine(edgeX, midY - keyframeSize - 2, edgeX, midY + keyframeSize + 2, 0xE0FFFFFF, 2);
+        ImGui.setMouseCursor(ImGuiMouseCursor.ResizeEW);
+        ImGuiHelper.drawTooltip(I18n.get(edge.start() ? (clip.takeId == null ? "flashback.overdub.clip.resize_start_hint" : "flashback.overdub.clip.trim_start_hint")
+            : clip.takeId == null ? "flashback.overdub.clip.resize_hint" : "flashback.overdub.clip.trim_hint"));
+    }
+
+    private static void selectOnly(KeyframeType<?> type, int trackIndex, int tick) {
+        selectedKeyframesList.clear();
+        IntSet intSet = new IntOpenHashSet();
+        intSet.add(tick);
+        selectedKeyframesList.add(new SelectedKeyframes(type, trackIndex, intSet));
+        selectedTrackIndex = trackIndex;
+    }
+
     private static void releaseGrabbed(ReplayServer replayServer, int totalTicks, float contentY) {
+        if (grabbedClipEdge != null && !ImGui.isMouseDown(ImGuiMouseButton.Left)) {
+            ClipEdge edge = grabbedClipEdge;
+            grabbedClipEdge = null;
+            int target = draggedEdgeTick();
+            if (target != (edge.start() ? edge.tick() : edge.tick() + edge.ticks())) {
+                EditorState state = editorState;
+                // After the timeline has let go of the editor lock; one undo step
+                Minecraft.getInstance().schedule(() -> {
+                    if (edge.start()) {
+                        selectOnly(OverdubKeyframeType.INSTANCE, edge.trackIndex(), OverdubClips.trimStart(state, edge.trackIndex(), edge.tick(), target));
+                    } else {
+                        OverdubClips.resize(state, edge.trackIndex(), edge.tick(), target - edge.tick());
+                    }
+                });
+            }
+        }
+
         grabbedZoomBar = false;
         grabbedZoomBarResizeLeft = false;
         grabbedZoomBarResizeRight = false;
@@ -1988,6 +2100,10 @@ public class TimelineWindow {
 
                     keyframe.drawOnTimeline(drawList, keyframeSize, midX, midY, colour,
                             timelineScale, minTimelineX, maxTimelineX, tick, keyframeTimes);
+                }
+
+                if (grabMovementInfo == null && keyframe instanceof OverdubKeyframe clip) {
+                    renderClipEdge(drawList, keyframeTrack, trackIndex, tick, clip, midY, lineHeight);
                 }
 
                 if ((selectedKeyframesForTrack == null || grabMovementInfo == null) && keyframeTrack.keyframeType == TimelapseKeyframeType.INSTANCE) {

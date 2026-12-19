@@ -72,6 +72,13 @@ public final class ProjectEditorState {
         long stamp = state.acquireWrite();
         try {
             apply(state.getScenes(stamp), timeline);
+            // Overdub takes on the timeline follow their clips; earlier attempts remember where they were recorded
+            for (var take : state.overdubTakes) {
+                int tick = timeline.map(take.startTick);
+                if (tick != ProjectTimeline.REMOVED) {
+                    take.startTick = tick;
+                }
+            }
         } finally {
             state.release(stamp);
         }

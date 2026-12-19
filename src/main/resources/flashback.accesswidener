@@ -185,3 +185,10 @@ accessible method net/minecraft/client/renderer/rendertype/RenderType create (Lj
 # Allow updating server playerinfo
 accessible method net/minecraft/client/multiplayer/PlayerInfo setLatency (I)V
 accessible method net/minecraft/client/multiplayer/PlayerInfo setGameMode (Lnet/minecraft/world/level/GameType;)V
+
+accessible field net/minecraft/world/entity/LivingEntity useItem Lnet/minecraft/world/item/ItemStack;
+accessible field net/minecraft/world/entity/LivingEntity useItemRemaining I
+accessible method net/minecraft/world/entity/LivingEntity setLivingEntityFlag (IZ)V
+accessible field net/minecraft/server/level/ServerEntity teleportDelay I
+accessible field net/minecraft/world/entity/LivingEntity DATA_EFFECT_PARTICLES Lnet/minecraft/network/syncher/EntityDataAccessor;
+accessible field net/minecraft/world/entity/LivingEntity DATA_EFFECT_AMBIENCE_ID Lnet/minecraft/network/syncher/EntityDataAccessor;

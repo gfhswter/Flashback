@@ -42,6 +42,7 @@ public class FlashbackGson {
             .registerTypeAdapter(FreezeKeyframe.class, new FreezeKeyframe.TypeAdapter())
             .registerTypeAdapter(BlockOverrideKeyframe.class, new BlockOverrideKeyframe.TypeAdapter())
             .registerTypeAdapter(AudioKeyframe.class, new AudioKeyframe.TypeAdapter())
+            .registerTypeAdapter(com.moulberry.flashback.keyframe.impl.OverdubKeyframe.class, new com.moulberry.flashback.keyframe.impl.OverdubKeyframe.TypeAdapter())
             .registerTypeAdapter(SpectateKeyframe.class, new SpectateKeyframe.TypeAdapter())
             .registerTypeAdapter(Keyframe.class, new Keyframe.TypeAdapter())
 

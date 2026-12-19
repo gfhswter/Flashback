@@ -906,6 +906,8 @@ public class ReplayUI {
         ExportScreenshotWindow.render();
         PreferencesWindow.render();
         ExportQueueWindow.render();
+        com.moulberry.flashback.editor.ui.windows.OverdubWindow.render();
+        com.moulberry.flashback.editor.ui.windows.OverdubAgainBanner.render();
 
         WindowType.renderAll();
 

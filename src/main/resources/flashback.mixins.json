@@ -24,6 +24,9 @@
     "movement.MixinPlayerEntity",
     "norandom.MixinClientLevelNoRandom",
     "norandom.MixinParticleNoRandom",
+    "overdub.MixinClientLevelAnimation",
+    "overdub.MixinOverdubWorldWrites",
+    "overdub.WalkAnimationStateAccessor",
     "packet_fix.MixinBossHealthOverlay",
     "playback.MixinArmorStandRenderer",
     "playback.MixinCamera",
@@ -40,6 +43,7 @@
     "record.MixinClientLevel",
     "record.MixinLocalPlayer",
     "record.MixinMultiPlayerGameMode",
+    "ui.MixinDeathScreen",
     "ui.MixinPauseScreen",
     "ui.MixinTitleScreen",
     "visuals.MixinAbstractClientPlayer",
@@ -86,6 +90,12 @@
     "compat.fabric.MixinRecipeSyncImpl",
     "compat.iris.MixinIrisSystemTimeUniforms",
     "norandom.MixinEntityNoRandom",
+    "overdub.MixinOverdubBlockEntity",
+    "overdub.MixinOverdubLevelChunk",
+    "overdub.MixinOverdubMob",
+    "overdub.MixinOverdubPickup",
+    "overdub.MixinOverdubPlayerHits",
+    "overdub.MixinOverdubSounds",
     "packet_fix.MixinStringUtils",
     "playback.MixinAttributeInstance",
     "playback.MixinChunkHolder",
@@ -115,6 +125,7 @@
     "replay_server.MixinServerEntity",
     "replay_server.MixinServerGamePacketListenerImpl",
     "replay_server.MixinServerLevel",
-    "replay_server.MixinServerLoginPacketListenerImpl"
+    "replay_server.MixinServerLoginPacketListenerImpl",
+    "worldexport.MixinWorldDimensions"
   ]
 }

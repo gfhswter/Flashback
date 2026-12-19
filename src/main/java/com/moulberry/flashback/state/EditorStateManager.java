@@ -74,6 +74,7 @@ public class EditorStateManager {
                     Files.deleteIfExists(normalPath);
                 } catch (IOException ignored) {}
             } else {
+                prepareOverdubs();
                 return;
             }
         }
@@ -85,11 +86,45 @@ public class EditorStateManager {
                     Files.deleteIfExists(backupPath);
                 } catch (IOException ignored) {}
             } else {
+                prepareOverdubs();
                 return;
             }
         }
 
         current = new EditorState();
+        prepareOverdubs();
+    }
+
+    /** Takes whose file is there but which the project doesn't know (it wasn't saved) come back, switched off. */
+    private static void prepareOverdubs() {
+        var takes = new java.util.concurrent.CopyOnWriteArrayList<com.moulberry.flashback.overdub.OverdubTake.Reference>();
+        if (current.overdubTakes != null) takes.addAll(current.overdubTakes);
+        // A damaged project file can contain empty entries, the panels expect every take to have an id
+        takes.removeIf(reference -> reference == null || reference.id == null);
+        current.overdubTakes = takes;
+        try {
+            // Takes the project already knows are not read again, a take file can be very large
+            java.util.Set<UUID> known = new java.util.HashSet<>();
+            for (var reference : takes) known.add(reference.id);
+            for (var recovered : com.moulberry.flashback.overdub.OverdubStore.list(currentUuid, known)) {
+                if (known.add(recovered.id)) {
+                    recovered.enabled = false;
+                    takes.add(recovered);
+                    current.markDirty();
+                }
+            }
+        } catch (Exception e) {
+            Flashback.LOGGER.warn("Unable to recover overdub sidecars for {}", currentUuid, e);
+        }
+    }
+
+    public static void saveNow() {
+        lock.lock();
+        try {
+            save();
+        } finally {
+            lock.unlock();
+        }
     }
 
     public static void reset() {

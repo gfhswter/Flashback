@@ -65,6 +65,8 @@ public class EditorState {
     public Set<String> filteredParticles = new HashSet<>();
     public Map<UUID, EnumSet<EquipmentSlot>> hiddenEquipment = new HashMap<>();
     public Map<UUID, EnumSet<PlayerModelPart>> hiddenModelParts = new HashMap<>();
+    /** Flashback 3.0: takes recorded over this replay. Read by the server thread too. */
+    public List<com.moulberry.flashback.overdub.OverdubTake.Reference> overdubTakes = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     public EditorState() {
         this.scenes = new ArrayList<>();
@@ -201,6 +203,9 @@ public class EditorState {
     }
 
     public boolean isEntityHidden(Entity entity) {
+        ReplayServer replay = Flashback.getReplayServer();
+        // A recorded player whose place the character of a take took
+        if (replay != null && replay.getOverdubPlayback().isEntityHidden(entity.getUUID())) return true;
         if (this.hideAllSpectators && entity instanceof Player player && player.gameMode() == GameType.SPECTATOR) {
             return true;
         } else if (com.moulberry.flashback.visuals.SpectateCamera.isHidden(entity)) {
@@ -212,6 +217,8 @@ public class EditorState {
     }
 
     public boolean maybeHasHiddenEntities() {
+        ReplayServer replay = Flashback.getReplayServer();
+        if (replay != null && replay.getOverdubPlayback().hasHiddenEntities()) return true;
         return this.hideAllSpectators || !this.hideDuringExport.isEmpty() || com.moulberry.flashback.visuals.SpectateCamera.hasHiddenEntity();
     }
 

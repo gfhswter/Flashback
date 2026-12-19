@@ -108,6 +108,7 @@ public abstract class Keyframe {
                 case "camera_shake" -> context.deserialize(json, CameraShakeKeyframe.class);
                 case "block_override" -> context.deserialize(json, BlockOverrideKeyframe.class);
                 case "audio" -> context.deserialize(json, AudioKeyframe.class);
+                case "overdub" -> context.deserialize(json, com.moulberry.flashback.keyframe.impl.OverdubKeyframe.class);
                 case "spectate" -> context.deserialize(json, SpectateKeyframe.class);
                 default -> throw new IllegalStateException("Unknown keyframe type: " + type);
             };
@@ -150,6 +151,10 @@ public abstract class Keyframe {
                 case BlockOverrideKeyframe blockOverrideKeyframe -> {
                     jsonObject = (JsonObject) context.serialize(blockOverrideKeyframe);
                     jsonObject.addProperty("type", "block_override");
+                }
+                case com.moulberry.flashback.keyframe.impl.OverdubKeyframe overdubKeyframe -> {
+                    jsonObject = (JsonObject) context.serialize(overdubKeyframe);
+                    jsonObject.addProperty("type", "overdub");
                 }
                 case AudioKeyframe audioKeyframe -> {
                     jsonObject = (JsonObject) context.serialize(audioKeyframe);

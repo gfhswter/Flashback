@@ -310,6 +310,11 @@ public class FlashbackConfigV1 {
         public boolean enableOverrideFovByDefault = false;
 
         public boolean nfdUsePortal = true;
+
+        public int overdubCountdownSeconds = 3;
+        public int overdubRewindSeconds = 3;
+        public boolean overdubShowGhosts = true;
+        public int overdubSpeedPercent = 100;
     }
 
     public SubcategoryInternalExport internalExport = new SubcategoryInternalExport();

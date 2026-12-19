@@ -288,12 +288,17 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
     @Override
     public void handleAnimate(ClientboundAnimatePacket clientboundAnimatePacket) {
         Entity entity = this.level().getEntity(clientboundAnimatePacket.getId());
+        int action = clientboundAnimatePacket.getAction();
+        if (action == ClientboundAnimatePacket.SWING_MAIN_HAND || action == ClientboundAnimatePacket.SWING_OFF_HAND) {
+            com.moulberry.flashback.overdub.OverdubGhosts.noteSwing(entity, action == ClientboundAnimatePacket.SWING_OFF_HAND);
+        }
         forward(entity, clientboundAnimatePacket);
     }
 
     @Override
     public void handleHurtAnimation(ClientboundHurtAnimationPacket clientboundHurtAnimationPacket) {
         Entity entity = this.level().getEntity(clientboundHurtAnimationPacket.id());
+        com.moulberry.flashback.overdub.OverdubGhosts.noteHurt(entity);
         forward(entity, clientboundHurtAnimationPacket);
     }
 
@@ -1602,6 +1607,7 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
     @Override
     public void handleDamageEvent(ClientboundDamageEventPacket clientboundDamageEventPacket) {
         Entity entity = this.level().getEntity(clientboundDamageEventPacket.entityId());
+        com.moulberry.flashback.overdub.OverdubGhosts.noteHurt(entity);
         forward(entity, clientboundDamageEventPacket);
     }
 

@@ -73,7 +73,7 @@ public abstract class MixinLevelChunk extends ChunkAccess implements LevelChunkE
 
         BlockState old = cir.getReturnValue();
         if (old != null && old != blockState) {
-            replayServer.blockChangeOccurred(blockPos, blockState);
+            replayServer.blockChangeOccurred(this.level, blockPos, blockState);
             this.cachedChunkId = -1;
         }
     }

@@ -133,6 +133,8 @@ public class ReplayServer extends IntegratedServer {
     public volatile boolean replayPaused = true;
     public AtomicBoolean forceApplyKeyframes = new AtomicBoolean(false);
     public AtomicBoolean sendFinishedServerTick = new AtomicBoolean(false);
+    /** Moving several ticks at once, including the tick it lands on (which fastForwarding doesn't cover). */
+    public volatile boolean jumping = false;
     private volatile float desiredTickRate = 20.0f;
     private volatile float desiredTickRateManual = 20.0f;
     private boolean desiredFrozen = false;
@@ -190,6 +192,7 @@ public class ReplayServer extends IntegratedServer {
     private Component tabListHeader = Component.empty();
     private Component tabListFooter = Component.empty();
     private final Map<ResourceKey<Level>, IntSet> needsPositionUpdate = new HashMap<>();
+    private final com.moulberry.flashback.overdub.OverdubPlayback overdubPlayback = new com.moulberry.flashback.overdub.OverdubPlayback(this);
 
     private Component shutdownReason = null;
     private final List<PlaybackSource> playbackSources;
@@ -536,8 +539,22 @@ public class ReplayServer extends IntegratedServer {
         }
     }
 
+    /** The end of the timeline: of the recording, or of a take that goes on after it. */
     public int getTotalReplayTicks() {
-        return this.totalTicks;
+        return this.overdubPlayback.totalTicks(this.totalTicks);
+    }
+
+    public com.moulberry.flashback.overdub.OverdubPlayback getOverdubPlayback() {
+        return this.overdubPlayback;
+    }
+
+    public boolean isReadyForOverdub() {
+        // A frozen world never catches up with the timeline, but it is a settled state to start a take from
+        return this.initializedWithSnapshot && (this.currentTick == this.targetTick || this.isFrozen) && this.jumpToTick < 0 && !this.isProcessingSnapshot;
+    }
+
+    public void markOverdubPositionUpdate(Entity entity) {
+        this.needsPositionUpdate.computeIfAbsent(entity.level().dimension(), ignored -> new IntOpenHashSet()).add(entity.getId());
     }
 
     public boolean doClientRendering() {
@@ -986,51 +1003,33 @@ public class ReplayServer extends IntegratedServer {
             this.replayPaused = true;
         }
 
+        com.moulberry.flashback.overdub.OverdubGhosts.drive(this);
+
         // Update current tick
         boolean normalPlayback = false;
         if (this.jumpToTick >= 0) {
             this.targetTick = this.jumpToTick;
             this.jumpToTick = -1;
-        } else if (!this.replayPaused && this.targetTick < this.totalTicks) {
+        } else if (!this.replayPaused && this.targetTick < this.getTotalReplayTicks()) {
             // Normal playback
             this.targetTick += 1;
             normalPlayback = true;
-        } else if (this.targetTick == this.totalTicks && this.currentTick == this.totalTicks) {
+        } else if (this.targetTick >= this.getTotalReplayTicks() && this.currentTick >= this.getTotalReplayTicks()) {
             // Pause when reaching end of replay
             this.replayPaused = true;
         }
 
         ServerTickRateManager tickRateManager = this.tickRateManager();
         ((ServerTickRateManagerExt)tickRateManager).flashback$setSuppressClientUpdates(true);
-        if (Flashback.EXPORT_JOB != null || this.targetTick == this.currentTick || normalPlayback || this.isFrozen) {
-            this.runUpdates(booleanSupplier);
-        } else {
-            int realTargetTick = this.targetTick;
-
-            if (this.targetTick < this.currentTick) {
-                int minTick = this.playableChunksByStart.floorKey(this.targetTick) + 1;
-                this.targetTick = Math.max(minTick, realTargetTick - 20);
-            } else {
-                this.targetTick = Math.max(this.currentTick+1, realTargetTick - 20);
-            }
-
-            if (this.targetTick >= realTargetTick) {
-                this.targetTick = realTargetTick;
-                this.runUpdates(booleanSupplier);
-            } else {
-                while (this.targetTick <= realTargetTick) {
-                    this.fastForwarding = this.targetTick < realTargetTick;
-
-                    this.runUpdates(booleanSupplier);
-
-                    if (this.targetTick == realTargetTick) {
-                        break;
-                    } else {
-                        this.targetTick += 1;
-                    }
-                }
-                this.fastForwarding = false;
-            }
+        this.moveToTarget(booleanSupplier, normalPlayback);
+        // Sampling the others before a take: as many steps as fit in this tick, so it takes what the computer needs
+        long sampleUntil = System.nanoTime() + com.moulberry.flashback.overdub.OverdubGhosts.SAMPLE_BUDGET_NANOS;
+        while (com.moulberry.flashback.overdub.OverdubGhosts.keepSampling(this) && System.nanoTime() < sampleUntil) {
+            com.moulberry.flashback.overdub.OverdubGhosts.drive(this);
+            if (this.jumpToTick < 0) break;
+            this.targetTick = this.jumpToTick;
+            this.jumpToTick = -1;
+            this.moveToTarget(booleanSupplier, false);
         }
         ((ServerTickRateManagerExt)tickRateManager).flashback$setSuppressClientUpdates(false);
 
@@ -1125,6 +1124,7 @@ public class ReplayServer extends IntegratedServer {
         }
 
         tickResourcePacks(editorState);
+        this.overdubPlayback.sendAnimationUpdates();
 
         if (this.sendFinishedServerTick.compareAndExchange(true, false)) {
             for (ReplayPlayer replayViewer : this.replayViewers) {
@@ -1132,6 +1132,44 @@ public class ReplayServer extends IntegratedServer {
             }
             if (this.replayViewers.isEmpty() && Flashback.EXPORT_JOB != null) {
                 Flashback.EXPORT_JOB.onFinishedServerTick();
+            }
+        }
+    }
+
+    private void moveToTarget(BooleanSupplier booleanSupplier, boolean normalPlayback) {
+        if (Flashback.EXPORT_JOB != null || this.targetTick == this.currentTick || normalPlayback || this.isFrozen) {
+            this.runUpdates(booleanSupplier);
+        } else {
+            int realTargetTick = this.targetTick;
+
+            if (this.targetTick < this.currentTick) {
+                int minTick = this.playableChunksByStart.floorKey(this.targetTick) + 1;
+                this.targetTick = Math.max(minTick, realTargetTick - 20);
+            } else {
+                this.targetTick = Math.max(this.currentTick+1, realTargetTick - 20);
+            }
+
+            if (this.targetTick >= realTargetTick) {
+                this.targetTick = realTargetTick;
+                this.runUpdates(booleanSupplier);
+            } else {
+                this.jumping = true;
+                try {
+                    while (this.targetTick <= realTargetTick) {
+                        this.fastForwarding = this.targetTick < realTargetTick;
+
+                        this.runUpdates(booleanSupplier);
+
+                        if (this.targetTick == realTargetTick) {
+                            break;
+                        } else {
+                            this.targetTick += 1;
+                        }
+                    }
+                } finally {
+                    this.jumping = false;
+                    this.fastForwarding = false;
+                }
             }
         }
     }
@@ -1211,11 +1249,20 @@ public class ReplayServer extends IntegratedServer {
 
         boolean tickChanged = this.targetTick != this.currentTick;
 
+        // Always take the previous overlay off before reading the original stream. Otherwise an original packet
+        // could record a block or entity of a take as its baseline.
+        this.overdubPlayback.beforeReplayActions();
+
         if (this.isFrozen && this.targetTick >= this.currentTick) {
             tickChanged = false;
         } else {
             this.handleActions();
         }
+
+        this.overdubPlayback.apply(this.currentTick);
+        // Last, on top of wherever the recording put everybody: characters a take hit stand off their place
+        this.overdubPlayback.applyReactions();
+        com.moulberry.flashback.overdub.OverdubGhosts.afterReplayTick(this, this.currentTick);
 
         // Add tickets for keeping entities loaded
         for (ServerLevel level : this.getAllLevels()) {
@@ -1373,6 +1420,24 @@ public class ReplayServer extends IntegratedServer {
     }
 
     private void handleActions() {
+        int timelineTarget = Math.max(0, Math.min(this.getTotalReplayTicks(), this.targetTick));
+        this.targetTick = Math.min(timelineTarget, this.totalTicks);
+        this.currentTick = Math.min(this.currentTick, this.totalTicks);
+        try {
+            this.handleOriginalActions();
+        } finally {
+            // The original stream ends here, but an overdub can extend the editor timeline.
+            if (this.currentTick >= this.totalTicks && timelineTarget > this.totalTicks) {
+                this.currentTick = timelineTarget;
+            }
+            // Unless the stream stopped early, it was the target of the whole timeline that was reached
+            if (this.targetTick >= Math.min(timelineTarget, this.totalTicks)) {
+                this.targetTick = timelineTarget;
+            }
+        }
+    }
+
+    private void handleOriginalActions() {
         this.targetTick = Math.max(0, Math.min(this.totalTicks, this.targetTick));
 
         if (this.targetTick == this.currentTick) {
@@ -1615,7 +1680,11 @@ public class ReplayServer extends IntegratedServer {
         this.gamePacketHandler.clearDataForPlayingSnapshot();
     }
 
-    public void blockChangeOccurred(BlockPos blockPos, BlockState result) {
+    public void blockChangeOccurred(Level level, BlockPos blockPos, BlockState result) {
+        // Only this server's own worlds: the client's copy of the chunk changes too, and so does a take's world
+        if (!(level instanceof ServerLevel serverLevel) || serverLevel.getServer() != this) {
+            return;
+        }
         if (this.replayPaused && this.hasNonSpectatorReplayViewer) {
             this.pendingBlockOverrides.add(new BlockAtPosition(blockPos.asLong(), result));
         }

@@ -83,6 +83,9 @@ public class MainMenuBar {
             if (ImGui.menuItem(I18n.get("flashback.export_screenshot") + "##ExportScreenshot")) {
                 ExportScreenshotWindow.open();
             }
+            if (ImGui.menuItem(I18n.get("flashback.overdub") + "##Overdub")) {
+                OverdubWindow.open();
+            }
             ImGui.separator();
             if (ImGui.menuItem(I18n.get("flashback.select_replay.open") + "##Open")) {
                 Flashback.openReplayFromFileBrowser();

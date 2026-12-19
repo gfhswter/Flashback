@@ -23,6 +23,7 @@ import net.minecraft.client.gui.layouts.LayoutElement;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
+import com.moulberry.flashback.overdub.OverdubSession;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import org.spongepowered.asm.mixin.Mixin;
@@ -42,6 +43,32 @@ public abstract class MixinPauseScreen extends Screen {
 
     @WrapOperation(method = "createPauseMenu", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/layouts/GridLayout;arrangeElements()V"))
     public void createPauseMenuBelow(GridLayout instance, Operation<Void> original, @Local GridLayout.RowHelper rowHelper) {
+        if (OverdubSession.isRecording() || OverdubSession.stage() == OverdubSession.Stage.SAVE_FAILED) {
+            rowHelper.addChild(new BottomTextWidget(204, 24, Component.translatable("flashback.overdub"), Minecraft.getInstance().font), 2);
+            rowHelper.addChild(Button.builder(Component.translatable("flashback.overdub.finish"), btn -> {
+                Minecraft.getInstance().gui.setScreen(null);
+                OverdubSession.finish();
+            }).width(204).build(), 2);
+            if (OverdubSession.isRecording()) {
+                rowHelper.addChild(Button.builder(Component.translatable("flashback.overdub.retake_now",
+                        Flashback.retakeOverdubKeyBind.getTranslatedKeyMessage()), btn -> {
+                    Minecraft.getInstance().gui.setScreen(null);
+                    OverdubSession.retake();
+                }).width(204).build(), 2);
+                rowHelper.addChild(Button.builder(Component.translatable("flashback.overdub.cancel"), btn -> {
+                    Minecraft.getInstance().gui.setScreen(null);
+                    OverdubSession.cancel();
+                }).width(204).build(), 2);
+            } else {
+                // The save failed: besides trying again, the take can be thrown away so the game isn't stuck here
+                rowHelper.addChild(Button.builder(Component.translatable("flashback.overdub.discard"), btn ->
+                    Minecraft.getInstance().gui.setScreen(OverdubSession.discardScreen(
+                        () -> Minecraft.getInstance().gui.setScreen(new PauseScreen(true))))
+                ).width(204).build(), 2);
+            }
+            original.call(instance);
+            return;
+        }
         var controls = Flashback.getConfig().recordingControls.controlsLocation;
         if (!Flashback.isInReplay() && controls == RecordingControlsLocation.BELOW) {
             rowHelper.addChild(new BottomTextWidget(204, 30, FlashbackTextComponents.FLASHBACK, Minecraft.getInstance().font), 2);
@@ -86,6 +113,7 @@ public abstract class MixinPauseScreen extends Screen {
 
     @Inject(method = "createPauseMenu", at = @At(value = "RETURN"))
     public void createPauseMenuSide(CallbackInfo ci) {
+        if (OverdubSession.isBusy()) return;
         var controls = Flashback.getConfig().recordingControls.controlsLocation;
         if (Flashback.isInReplay() || (controls != RecordingControlsLocation.RIGHT && controls != RecordingControlsLocation.LEFT)) {
             return;

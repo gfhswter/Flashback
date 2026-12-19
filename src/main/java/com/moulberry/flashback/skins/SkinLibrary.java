@@ -106,6 +106,39 @@ public class SkinLibrary {
         return entries;
     }
 
+    /** A made-up id of a library skin, for what can wear either a recorded player's skin or one from here. */
+    public static java.util.UUID sourceOf(Entry entry) {
+        return java.util.UUID.nameUUIDFromBytes(("flashback-skin:" + entry.category + "/" + entry.name).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The library skin behind {@link #sourceOf}, null for any other id. */
+    public static com.moulberry.flashback.FilePlayerSkin bySource(java.util.UUID source) {
+        if (source == null) {
+            return null;
+        }
+        for (Entry entry : getEntries()) {
+            if (sourceOf(entry).equals(source)) {
+                return new com.moulberry.flashback.FilePlayerSkin(entry.path.toString());
+            }
+        }
+        return null;
+    }
+
+    /** The id of the library skin this character wears in the project, null when it wears none. */
+    public static java.util.UUID appliedSource(com.moulberry.flashback.state.EditorState editor, java.util.UUID entity) {
+        com.moulberry.flashback.FilePlayerSkin skin = editor.skinOverrideFromFile.get(entity);
+        if (skin == null) {
+            return null;
+        }
+        Path path = Path.of(skin.getPath()).toAbsolutePath().normalize();
+        for (Entry entry : getEntries()) {
+            if (entry.path.toAbsolutePath().normalize().equals(path)) {
+                return sourceOf(entry);
+            }
+        }
+        return null;
+    }
+
     public static List<String> getCategories() {
         if (!loaded) {
             reload();

@@ -176,6 +176,11 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         InputConstants.Type.KEYSYM, InputConstants.UNKNOWN.getValue(), category));
     public static final KeyMapping createMarker4KeyBind = KeyMappingHelper.registerKeyMapping(new KeyMapping("flashback.keybind.create_marker_4",
         InputConstants.Type.KEYSYM, InputConstants.UNKNOWN.getValue(), category));
+    // Flashback 3.0: while recording a take (overdub)
+    public static final KeyMapping retakeOverdubKeyBind = KeyMappingHelper.registerKeyMapping(new KeyMapping("flashback.keybind.retake_overdub",
+        InputConstants.Type.KEYSYM, InputConstants.KEY_BACKSPACE, category));
+    public static final KeyMapping rewindOverdubKeyBind = KeyMappingHelper.registerKeyMapping(new KeyMapping("flashback.keybind.rewind_overdub",
+        InputConstants.Type.KEYSYM, InputConstants.KEY_R, category));
     // Flashback 3.0: F4 toggles between spectator (the editor) and creative (edit the world) while in a replay
     public static final KeyMapping toggleEditModeKeyBind = KeyMappingHelper.registerKeyMapping(new KeyMapping("flashback.keybind.toggle_edit_mode",
         InputConstants.Type.KEYSYM, org.lwjgl.glfw.GLFW.GLFW_KEY_F4, category));
@@ -234,6 +239,8 @@ public class Flashback implements ModInitializer, ClientModInitializer {
 
     @Override
     public void onInitialize() {
+        com.moulberry.flashback.packet.FlashbackOverdubAnimation.registerType();
+        PayloadTypeRegistry.clientboundPlay().register(com.moulberry.flashback.packet.FlashbackTotemPop.TYPE, com.moulberry.flashback.packet.FlashbackTotemPop.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(FinishedServerTick.TYPE,
                 StreamCodec.unit(FinishedServerTick.INSTANCE));
 
@@ -253,6 +260,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        com.moulberry.flashback.packet.FlashbackOverdubAnimation.registerClient();
         Path configFolder = FabricLoader.getInstance().getConfigDir().resolve("flashback");
 
         try {
@@ -277,6 +285,8 @@ public class Flashback implements ModInitializer, ClientModInitializer {
 
         Keybinds.load(config);
         TempFolderProvider.tryDeleteStaleFolders(TempFolderProvider.TempFolderType.SERVER);
+        com.moulberry.flashback.worldexport.ReplayWorldExporter.register();
+        com.moulberry.flashback.overdub.OverdubSession.register();
 
         Path recordingFolder = TempFolderProvider.getTypedTempFolder(TempFolderProvider.TempFolderType.RECORDING);
         if (Files.exists(recordingFolder)) {
@@ -326,6 +336,16 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         KeyframeRegistry.register(FreezeKeyframeType.INSTANCE);
         KeyframeRegistry.register(BlockOverrideKeyframeType.INSTANCE);
         KeyframeRegistry.register(AudioKeyframeType.INSTANCE);
+        KeyframeRegistry.register(com.moulberry.flashback.keyframe.types.OverdubKeyframeType.INSTANCE);
+
+        // The totem flying into the screen of the character it popped on, seen through their eyes
+        ClientPlayNetworking.registerGlobalReceiver(com.moulberry.flashback.packet.FlashbackTotemPop.TYPE, (payload, context) -> {
+            Minecraft minecraft = Minecraft.getInstance();
+            Entity camera = minecraft.getCameraEntity();
+            if (Flashback.isInReplay() && camera != null && camera.getId() == payload.entityId() && !payload.stack().isEmpty()) {
+                minecraft.gameRenderer.displayItemActivation(payload.stack());
+            }
+        });
 
         ClientPlayNetworking.registerGlobalReceiver(FlashbackForceClientTick.TYPE, (payload, context) -> {
             if (Flashback.isInReplay()) {
@@ -1067,6 +1087,8 @@ public class Flashback implements ModInitializer, ClientModInitializer {
     }
 
     public static void startRecordingReplay() {
+        if (com.moulberry.flashback.overdub.OverdubSession.isBusy()
+                && com.moulberry.flashback.overdub.OverdubSession.stage() != com.moulberry.flashback.overdub.OverdubSession.Stage.LOADING) return;
         if (RECORDER != null) {
             SystemToast.add(Minecraft.getInstance().gui.toastManager(), FlashbackSystemToasts.RECORDING_TOAST,
                     Component.translatable("flashback.toast.already_recording"), Component.translatable("flashback.toast.already_recording_description"));
@@ -1087,6 +1109,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
     }
 
     public static void pauseRecordingReplay(boolean pause) {
+        if (com.moulberry.flashback.overdub.OverdubSession.isBusy()) return;
         RECORDER.setPaused(pause);
 
         if (Flashback.getConfig().recordingControls.showRecordingToasts) {
@@ -1096,6 +1119,10 @@ public class Flashback implements ModInitializer, ClientModInitializer {
     }
 
     public static void cancelRecordingReplay() {
+        if (com.moulberry.flashback.overdub.OverdubSession.isBusy()) {
+            com.moulberry.flashback.overdub.OverdubSession.cancel();
+            return;
+        }
         Recorder recorder = RECORDER;
         RECORDER = null;
 
@@ -1113,6 +1140,10 @@ public class Flashback implements ModInitializer, ClientModInitializer {
     }
 
     public static void finishRecordingReplay() {
+        if (com.moulberry.flashback.overdub.OverdubSession.isBusy()) {
+            com.moulberry.flashback.overdub.OverdubSession.finish();
+            return;
+        }
         if (RECORDER == null) {
             SystemToast.add(Minecraft.getInstance().gui.toastManager(), FlashbackSystemToasts.RECORDING_TOAST,
                     Component.translatable("flashback.toast.not_recording"), Component.translatable("flashback.toast.cant_finish_when_not_recording"));
@@ -1195,7 +1226,15 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         return gameRules;
     }
 
+    private static volatile Path openedReplayPath;
+
+    /** The file the open replay was opened from: a replay archive or a project. */
+    public static Path getOpenedReplayPath() {
+        return openedReplayPath;
+    }
+
     public static void openReplayWorld(Path path) {
+        openedReplayPath = path.toAbsolutePath().normalize();
         // Disconnect
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level != null) {

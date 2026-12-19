@@ -145,6 +145,7 @@ public class InspectorWindow {
 
         // The keyframe's own settings (position + rotation for cameras, FOV for FOV keyframes, ...)
         ImGui.pushID("InspectorEdit");
+        if (keyframe instanceof com.moulberry.flashback.keyframe.impl.OverdubKeyframe clip) clip.editTick = tick;
         keyframe.renderEditKeyframe(updateFunction -> applyEditToSelected(scene, keyframe, updateFunction));
         ImGui.popID();
 
