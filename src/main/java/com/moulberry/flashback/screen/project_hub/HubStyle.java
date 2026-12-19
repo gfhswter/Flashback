@@ -28,6 +28,7 @@ final class HubStyle {
     static final int WARNING = 0xFFFFB45A;
     static final int ERROR = 0xFFFF6F61;
     static final int BADGE = 0xD80B0C10;
+    static final int TAG = 0xFF8FC7FF;
 
     private static final int[] GROUP_COLOURS = {0xFF55AAFF, 0xFFFFAA33, 0xFF66DD66, 0xFFEE6688, 0xFFAA88FF, 0xFF33CCCC, 0xFFFFDD44, 0xFFFF7755};
 
@@ -73,6 +74,22 @@ final class HubStyle {
         int left = alignRight ? x - width : x;
         graphics.fill(left, y, left + width, y + font.lineHeight + 2, BADGE);
         graphics.text(font, text, left + 3, y + 1, colour, false);
+    }
+
+    /**
+     * A small label that can be clicked. {@code state} 0: off, 1: on for some of what it applies to, 2: on.
+     */
+    static void chip(GuiGraphicsExtractor graphics, Font font, String text, int x, int y, int width, int height, int state, boolean hovered) {
+        int textColour;
+        if (state == 2) {
+            graphics.fill(x, y, x + width, y + height, hovered ? ACCENT_HOVER : ACCENT);
+            textColour = ACCENT_DARK;
+        } else {
+            graphics.fill(x, y, x + width, y + height, hovered ? CARD_HOVER : CARD);
+            border(graphics, x, y, width, height, state == 1 ? ACCENT : hovered ? 0xFF565A65 : LINE);
+            textColour = state == 1 ? ACCENT : hovered ? TEXT : MUTED;
+        }
+        graphics.text(font, fit(font, text, width - 6), x + 5, y + (height - font.lineHeight) / 2 + 1, textColour, false);
     }
 
     /** The holes of a film strip along a band, the one decoration of the screen. */

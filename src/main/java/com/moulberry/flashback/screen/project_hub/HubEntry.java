@@ -14,8 +14,9 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 
-/** One card: a project, a recording or a folder of recordings. */
+/** One card: a project, a recording, a folder of recordings, or a recording at its place inside a project. */
 final class HubEntry {
+    private static final String SLOT = "slot:";
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy  HH:mm").withZone(ZoneId.systemDefault());
 
     final String key;
@@ -27,6 +28,12 @@ final class HubEntry {
     @Nullable final ReplaySummary summary;
     @Nullable final Path folder;
     @Nullable final ProjectInfo project;
+    /** A recording of a project whose file is gone. */
+    final boolean missing;
+    /** Set by the screen that shows the card, from {@link com.moulberry.flashback.project.ItemTags}. */
+    List<String> tags = List.of();
+    /** Tags the card is also found by but does not show: those of the recordings of a project. */
+    List<String> searchTags = List.of();
 
     private HubEntry(String key, String title, String detail, @Nullable String duration, String searchText,
                      @Nullable ReplaySummary summary, @Nullable Path folder, @Nullable ProjectInfo project) {
@@ -38,12 +45,18 @@ final class HubEntry {
         this.summary = summary;
         this.folder = folder;
         this.project = project;
+        this.missing = summary == null && folder == null && project == null;
     }
 
     /** A project with what is known of its recordings; {@code null} in the list for one that is missing. */
     record ProjectInfo(ReplayProject project, List<ReplaySummary> summaries, @Nullable Component problem) {
         static ProjectInfo of(ReplayProject project, List<ReplaySummary> summaries) {
             return new ProjectInfo(project, summaries, findProblem(project, summaries));
+        }
+
+        /** Nothing in it yet: not broken, only nothing to play. */
+        boolean isEmpty() {
+            return this.project.recordings.isEmpty();
         }
 
         @Nullable
@@ -104,7 +117,25 @@ final class HubEntry {
             search.toString(), null, null, info);
     }
 
-    /** What the groups store for a card, null for a folder: those can't be in a group. */
+    /** The recording at a place of a project, as a card inside that project. {@code summary} null: the file is gone. */
+    static HubEntry ofSlot(ReplayProject project, int index, @Nullable ReplaySummary summary) {
+        ReplayProject.Recording recording = project.recordings.get(index);
+        String key = SLOT + project.uuid + ":" + index;
+        if (summary == null) {
+            return new HubEntry(key, recording.name(), I18n.get("flashback.project.edit.missing"), duration(recording.ticks()),
+                recording.name() + " " + recording.file(), null, null, null);
+        }
+        String world = summary.getWorldName();
+        return new HubEntry(key, summary.getReplayName(), date(summary.getLastModified()), duration(recording.ticks()),
+            summary.getReplayName() + " " + recording.file() + " " + (world == null ? "" : world), summary, null, null);
+    }
+
+    /** The place in its project of a card made by {@link #ofSlot}, -1 for any other card. */
+    int slot() {
+        return this.key.startsWith(SLOT) ? Integer.parseInt(this.key.substring(this.key.lastIndexOf(':') + 1)) : -1;
+    }
+
+    /** What the groups and tags store for a card, null for a folder: those can't be in a group. */
     @Nullable
     String groupKey() {
         if (this.project != null) {
@@ -113,8 +144,29 @@ final class HubEntry {
         return this.summary != null ? ReplayGroups.recordingKey(this.summary.getPath()) : null;
     }
 
-    boolean matches(String lowerCaseFilter) {
-        return lowerCaseFilter.isEmpty() || this.searchText.contains(lowerCaseFilter);
+    boolean matches(HubQuery query) {
+        if (query.isEmpty()) {
+            return true;
+        }
+        if (this.searchTags.isEmpty()) {
+            return query.matches(this.searchText, this.tags);
+        }
+        List<String> all = new java.util.ArrayList<>(this.tags);
+        all.addAll(this.searchTags);
+        return query.matches(this.searchText, all);
+    }
+
+    /** The tags as shown on a card: {@code #one #two}, empty without tags. */
+    String tagLine() {
+        if (this.tags.isEmpty()) {
+            return "";
+        }
+        StringBuilder line = new StringBuilder();
+        for (String tag : this.tags) {
+            if (!line.isEmpty()) line.append(' ');
+            line.append('#').append(tag);
+        }
+        return line.toString();
     }
 
     boolean canRunPrimary() {
@@ -122,7 +174,15 @@ final class HubEntry {
     }
 
     boolean isUnavailable() {
+        if (this.missing) {
+            return true;
+        }
         return this.summary != null ? !this.summary.canOpen() : this.project != null && this.project.problem() != null;
+    }
+
+    /** A project that can't be opened for another reason than being empty. */
+    boolean isBroken() {
+        return this.isUnavailable() && !(this.project != null && this.project.isEmpty());
     }
 
     @Nullable

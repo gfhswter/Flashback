@@ -5,6 +5,7 @@ import com.moulberry.flashback.FlashbackSystemToasts;
 import com.moulberry.flashback.RegistryMetaHelper;
 import com.moulberry.flashback.project.ProjectEditorState;
 import com.moulberry.flashback.project.ProjectTimeline;
+import com.moulberry.flashback.project.ItemTags;
 import com.moulberry.flashback.project.ReplayProject;
 import com.moulberry.flashback.screen.ReplaySummary;
 import com.moulberry.flashback.screen.select_replay.PendingSelectionEntry;
@@ -272,6 +273,9 @@ public class ProjectEditScreen extends Screen {
                 }
             } else {
                 this.recordings = loaded.recordings();
+                // Found by their tags too
+                ItemTags tags = ItemTags.load();
+                for (HubEntry entry : this.recordings) entry.tags = tags.of(entry.groupKey());
                 List<Item> saved = new ArrayList<>();
                 for (int i = 0; i < this.project.recordings.size(); i++) {
                     ReplaySummary summary = loaded.inProject().get(i);
@@ -289,15 +293,16 @@ public class ProjectEditScreen extends Screen {
     }
 
     private void updateFound() {
-        String filter = this.searchBox.getValue().trim().toLowerCase(Locale.ROOT);
-        this.found = this.recordings.stream().filter(entry -> entry.matches(filter)).toList();
+        HubQuery query = HubQuery.parse(this.searchBox.getValue());
+        this.found = this.recordings.stream().filter(entry -> entry.matches(query)).toList();
         this.clampScroll();
     }
 
     private void updateButtons() {
-        boolean valid = !this.loading && !this.items.isEmpty() && !this.nameBox.getValue().isBlank();
+        // A project may be saved empty, like a new folder: recordings can be dragged onto it later
+        boolean valid = !this.loading && !this.nameBox.getValue().isBlank();
         this.saveButton.active = valid;
-        this.saveAndOpenButton.active = valid && this.items.stream().allMatch(item -> item.summary() != null && item.summary().canOpen());
+        this.saveAndOpenButton.active = valid && !this.items.isEmpty() && this.items.stream().allMatch(item -> item.summary() != null && item.summary().canOpen());
         this.clampScroll();
     }
 

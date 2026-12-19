@@ -4,6 +4,8 @@ import com.moulberry.flashback.Flashback;
 import com.moulberry.flashback.FlashbackSystemToasts;
 import com.moulberry.flashback.RegistryMetaHelper;
 import com.moulberry.flashback.configuration.FlashbackConfigV1;
+import com.moulberry.flashback.project.ItemTags;
+import com.moulberry.flashback.project.ProjectEdits;
 import com.moulberry.flashback.project.ReplayProject;
 import com.moulberry.flashback.screen.EditReplayScreen;
 import com.moulberry.flashback.screen.ReplaySummary;
@@ -36,6 +38,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -45,12 +48,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
-/** The start of Flashback: projects and recordings as cards, with search and groups that hold both. */
+/**
+ * The start of Flashback: projects and recordings as cards, with search, tags and groups that hold both.
+ * <p>
+ * A project is shown like a folder: its recordings are inside it, and the list of everything leaves them out unless
+ * asked to show them.
+ */
 public class ProjectHubScreen extends Screen {
     private enum Tab { ALL, PROJECTS, RECORDINGS }
 
@@ -62,9 +69,13 @@ public class ProjectHubScreen extends Screen {
     private static final int COMPACT_CARD_HEIGHT = 40;
     private static final int GROUP_ROW_HEIGHT = 16;
     private static final int GROUP_ICON_WIDTH = 16;
+    private static final int CHIP_HEIGHT = 14;
+    private static final int FILTER_ROW_HEIGHT = CHIP_HEIGHT + 4;
 
     /** Kept while the game runs: coming back from a replay lands where it was left. */
     private static Tab lastTab = Tab.ALL;
+    /** Whether the recordings that are in a project are listed outside of it too. */
+    private static boolean showAssigned = false;
 
     private final Screen lastScreen;
     private final LinkedHashMap<String, LinkedHashSet<String>> currentNamespaces;
@@ -83,6 +94,18 @@ public class ProjectHubScreen extends Screen {
     private int[] cardY = new int[0];
     private int contentHeight;
     private ReplayGroups groups = ReplayGroups.load();
+    private ItemTags tags = ItemTags.load();
+    private HubQuery query = HubQuery.EMPTY;
+    /** The project whose recordings are shown, like an opened folder. Null: the list of everything. */
+    @Nullable private UUID inside;
+    private List<HubEntry> insideEntries = List.of();
+    private double insideScroll;
+    /** For each recording that is in a project: the names of those projects. */
+    private Map<Path, List<String>> projectsOf = Map.of();
+    /** The row under the header: the tags in use, and the switch for recordings that are in projects. */
+    private final List<Chip> chips = new ArrayList<>();
+    private int filterRowHeight;
+    private int crumbX;
     /** The card in focus: the main button, the info line and the arrows go from it. */
     @Nullable private String selectedKey;
     /** All selected cards (Ctrl+click, Shift+click, Ctrl+A). */
@@ -107,6 +130,8 @@ public class ProjectHubScreen extends Screen {
     private HubButton openButton;
     private HubButton newProjectButton;
     private HubButton groupButton;
+    private HubButton tagButton;
+    private HubButton leaveButton;
     private HubButton editButton;
     private HubButton deleteButton;
     private HubButton oldListButton;
@@ -137,6 +162,12 @@ public class ProjectHubScreen extends Screen {
 
     /** {@code y} inside the scrolled content. */
     private record GroupRow(@Nullable String group, int count, boolean collapsed, int y) {}
+
+    /** {@code tag} null: the switch that also lists the recordings that are in projects. */
+    private record Chip(@Nullable String tag, String label, int x, int width, boolean on) {}
+
+    /** Where dragged cards would go: into a project, or into a group ({@code group} null: out of their group). */
+    private record Drop(@Nullable HubEntry project, @Nullable String group) {}
 
     public ProjectHubScreen(Screen lastScreen) {
         super(Component.translatable("flashback.project_hub.title"));
@@ -178,12 +209,16 @@ public class ProjectHubScreen extends Screen {
         this.oldListButton = this.addButton("flashback.project_hub.old_list", () -> this.minecraft.gui.setScreen(new SelectReplayScreen(this)));
         this.newProjectButton = this.addButton("flashback.project_hub.new_project", this::newProject);
         this.groupButton = this.addButton("flashback.project_hub.group", this::chooseGroup);
+        this.tagButton = this.addButton("flashback.project_hub.tags", this::editTags);
+        this.leaveButton = this.addRenderableWidget(new HubButton(HubButton.Style.TAB,
+            Component.translatable("flashback.project_hub.leave"), this::leaveProject));
         this.editButton = this.addButton("flashback.project_hub.edit", this::editSelected);
         this.deleteButton = this.addButton("flashback.project_hub.delete", this::deleteSelected);
         this.openButton = this.addRenderableWidget(new HubButton(HubButton.Style.PRIMARY,
             Component.translatable("flashback.project_hub.open"), this::runPrimary));
         this.newProjectButton.setTooltip(Tooltip.create(Component.translatable("flashback.project_hub.new_project.hint")));
         this.groupButton.setTooltip(Tooltip.create(Component.translatable("flashback.project_hub.group.hint")));
+        this.tagButton.setTooltip(Tooltip.create(Component.translatable("flashback.project_hub.tags.hint")));
 
         this.placeWidgets();
         this.rebuildVisible();
@@ -202,9 +237,14 @@ public class ProjectHubScreen extends Screen {
         this.setInitialFocus(this.searchBox);
     }
 
+    /** Out of an opened project first, then out of the screen. */
     @Override
     public void onClose() {
-        this.minecraft.gui.setScreen(this.lastScreen);
+        if (this.inside != null) {
+            this.leaveProject();
+        } else {
+            this.minecraft.gui.setScreen(this.lastScreen);
+        }
     }
 
     // ---- Layout ----
@@ -219,16 +259,31 @@ public class ProjectHubScreen extends Screen {
         this.searchBox.setPosition(this.searchX + 6, this.searchY + 5);
         this.searchBox.setWidth(this.searchWidth - 12);
 
+        boolean in = this.inside != null;
         int tabX = this.margin + (this.showWordmark() ? this.font.width(this.wordmark()) + 22 : 0);
         this.updateTabLabels();
         for (HubButton button : this.tabButtons) {
             int width = this.font.width(button.getMessage()) + 16;
             button.place(tabX, this.stripHeight + HEADER_HEIGHT - 22, width, 22);
+            button.visible = !in;
             tabX += width + 2;
         }
+        // Inside a project the tabs make room for the way back and the project's name
+        int leaveWidth = this.font.width(this.leaveButton.getMessage()) + 16;
+        int leaveX = this.margin + (this.showWordmark() ? this.font.width(this.wordmark()) + 22 : 0);
+        this.leaveButton.place(leaveX, this.stripHeight + HEADER_HEIGHT - 22, leaveWidth, 22);
+        this.leaveButton.visible = in;
+        this.crumbX = leaveX + leaveWidth + 8;
 
-        HubButton[] left = {this.backButton, this.oldListButton};
-        HubButton[] right = {this.openButton, this.deleteButton, this.editButton, this.groupButton, this.newProjectButton};
+        this.deleteButton.setMessage(Component.translatable(in ? "flashback.project_hub.remove_from_project" : "flashback.project_hub.delete"));
+        this.editButton.setMessage(Component.translatable(in ? "flashback.project_hub.edit_project" : "flashback.project_hub.edit"));
+        this.oldListButton.visible = !in;
+        this.newProjectButton.visible = !in;
+        this.groupButton.visible = !in;
+        HubButton[] left = in ? new HubButton[]{this.backButton} : new HubButton[]{this.backButton, this.oldListButton};
+        // From the right edge; the first and the last are the main actions and stay on top when two rows are needed
+        HubButton[] right = in ? new HubButton[]{this.openButton, this.deleteButton, this.tagButton, this.editButton}
+            : new HubButton[]{this.openButton, this.deleteButton, this.editButton, this.tagButton, this.groupButton, this.newProjectButton};
         int needed = this.margin * 2 + 130;
         for (HubButton button : left) needed += this.buttonWidth(button) + GAP;
         for (HubButton button : right) needed += this.buttonWidth(button) + GAP;
@@ -247,21 +302,79 @@ public class ProjectHubScreen extends Screen {
             int topY = this.footerTop + 5;
             int bottomY = topY + BUTTON_HEIGHT + 4;
             this.infoX = this.margin;
-            this.infoRight = this.placeRight(rightEdge, topY, this.openButton, this.newProjectButton) - 2;
+            this.infoRight = this.placeRight(rightEdge, topY, right[0], right[right.length - 1]) - 2;
             this.infoY = topY + 1;
             this.placeLeft(bottomY, left);
-            this.placeRight(rightEdge, bottomY, this.deleteButton, this.editButton, this.groupButton);
+            this.placeRight(rightEdge, bottomY, java.util.Arrays.copyOfRange(right, 1, right.length - 1));
         }
 
         this.gridX = this.margin;
-        this.gridY = this.stripHeight + HEADER_HEIGHT + GAP + 1;
-        this.gridHeight = Math.max(20, this.footerTop - GAP - this.gridY);
-        this.placeCards();
+        this.placeGrid();
         this.updateActions();
     }
 
+    /** The row of tags and the cards under it. The row is only there when it has something to show. */
+    private void placeGrid() {
+        this.layoutChips();
+        this.gridY = this.stripHeight + HEADER_HEIGHT + GAP + 1 + this.filterRowHeight;
+        this.gridHeight = Math.max(20, this.footerTop - GAP - this.gridY);
+        this.placeCards();
+    }
+
+    private void layoutChips() {
+        this.chips.clear();
+        int right = this.width - this.margin;
+        if (this.inside == null && this.tab != Tab.PROJECTS && !this.projectsOf.isEmpty()) {
+            String label = I18n.get("flashback.project_hub.show_assigned");
+            int width = this.font.width(label) + 22;
+            right -= width;
+            this.chips.add(new Chip(null, label, right, width, showAssigned));
+            right -= GAP * 2;
+        }
+        int x = this.margin;
+        for (Map.Entry<String, Integer> entry : this.tagCounts().entrySet()) {
+            String label = "#" + entry.getKey() + " " + entry.getValue();
+            int width = this.font.width(label) + 10;
+            if (x + width > right) {
+                break;
+            }
+            this.chips.add(new Chip(entry.getKey(), label, x, width, this.query.hasTag(entry.getKey())));
+            x += width + 4;
+        }
+        this.filterRowHeight = this.chips.isEmpty() ? 0 : FILTER_ROW_HEIGHT;
+    }
+
+    private int chipY() {
+        return this.stripHeight + HEADER_HEIGHT + 5;
+    }
+
+    @Nullable
+    private Chip chipAt(double x, double y) {
+        if (y >= this.chipY() && y < this.chipY() + CHIP_HEIGHT) {
+            for (Chip chip : this.chips) {
+                if (x >= chip.x() && x < chip.x() + chip.width()) return chip;
+            }
+        }
+        return null;
+    }
+
+    private void clickChip(Chip chip) {
+        if (chip.tag() == null) {
+            showAssigned = !showAssigned;
+            this.updateTabLabels();
+            this.rebuildVisible();
+        } else {
+            // The search field shows what is filtered by, and the tag can be taken out there as well
+            this.searchBox.setValue(HubQuery.toggleTag(this.searchBox.getValue(), chip.tag()));
+        }
+    }
+
+    /** The open button says what it opens; its width fits either so the other buttons never jump. */
     private int buttonWidth(HubButton button) {
-        return this.font.width(button.getMessage()) + (button == this.openButton ? 26 : 14);
+        if (button == this.openButton) {
+            return Math.max(this.font.width(I18n.get("flashback.project_hub.open")), this.font.width(I18n.get("flashback.project_hub.open_project"))) + 26;
+        }
+        return this.font.width(button.getMessage()) + 14;
     }
 
     private int placeLeft(int y, HubButton... buttons) {
@@ -352,7 +465,7 @@ public class ProjectHubScreen extends Screen {
             int count = switch (value) {
                 case ALL -> 0;
                 case PROJECTS -> this.projects.size();
-                case RECORDINGS -> this.recordings.size();
+                case RECORDINGS -> this.shownRecordings(false).size();
             };
             HubButton button = this.tabButtons[value.ordinal()];
             button.setMessage(count == 0 ? label : label.copy().append("  " + count));
@@ -367,6 +480,7 @@ public class ProjectHubScreen extends Screen {
         this.loading = true;
         this.loadFailed = false;
         this.groups = ReplayGroups.load();
+        this.tags = ItemTags.load();
 
         LinkedHashMap<String, LinkedHashSet<String>> namespaces = this.currentNamespaces;
         CompletableFuture<List<PendingSelectionEntry>> replays;
@@ -401,6 +515,9 @@ public class ProjectHubScreen extends Screen {
             } else {
                 this.recordings = loaded.recordings();
                 this.projects = loaded.projects();
+                this.indexProjects();
+                this.buildInside();
+                this.applyTags();
                 this.selectPending();
             }
             this.rebuildVisible();
@@ -409,8 +526,100 @@ public class ProjectHubScreen extends Screen {
         }, this.minecraft);
     }
 
+    /** Which recordings are in which projects. */
+    private void indexProjects() {
+        Map<Path, List<String>> index = new HashMap<>();
+        for (HubEntry entry : this.projects) {
+            for (ReplaySummary summary : entry.project.summaries()) {
+                if (summary != null) {
+                    List<String> names = index.computeIfAbsent(normal(summary.getPath()), path -> new ArrayList<>());
+                    if (!names.contains(entry.title)) names.add(entry.title);
+                }
+            }
+        }
+        this.projectsOf = index;
+    }
+
+    private static Path normal(Path path) {
+        return path.toAbsolutePath().normalize();
+    }
+
+    /** The names of the projects a recording is in; empty for one that is in none, and for anything else. */
+    private List<String> projectsOf(HubEntry entry) {
+        return entry.summary == null ? List.of() : this.projectsOf.getOrDefault(normal(entry.summary.getPath()), List.of());
+    }
+
+    @Nullable
+    private HubEntry insideProject() {
+        if (this.inside != null) {
+            for (HubEntry entry : this.projects) {
+                if (entry.project.project().uuid.equals(this.inside)) return entry;
+            }
+        }
+        return null;
+    }
+
+    /** The recordings of the opened project as cards, in the order they play. A project that is gone closes. */
+    private void buildInside() {
+        HubEntry opened = this.insideProject();
+        if (opened == null) {
+            this.inside = null;
+            this.insideEntries = List.of();
+            return;
+        }
+        List<HubEntry> entries = new ArrayList<>();
+        ReplayProject project = opened.project.project();
+        for (int i = 0; i < project.recordings.size(); i++) {
+            entries.add(HubEntry.ofSlot(project, i, opened.project.summaries().get(i)));
+        }
+        this.insideEntries = entries;
+    }
+
+    /** A project is also found by the tags of its recordings. */
+    private void applyTags() {
+        for (HubEntry entry : this.recordings) entry.tags = this.tags.of(entry.groupKey());
+        for (HubEntry entry : this.insideEntries) entry.tags = this.tags.of(entry.groupKey());
+        for (HubEntry entry : this.projects) {
+            entry.tags = this.tags.of(entry.groupKey());
+            LinkedHashSet<String> inner = new LinkedHashSet<>();
+            for (ReplaySummary summary : entry.project.summaries()) {
+                if (summary != null) inner.addAll(this.tags.of(ReplayGroups.recordingKey(summary.getPath())));
+            }
+            entry.searchTags = List.copyOf(inner);
+        }
+    }
+
+    /** The tags of what can be seen from here, with how many cards have each: the most used first. */
+    private Map<String, Integer> tagCounts() {
+        Set<String> keys = new HashSet<>();
+        if (this.inside != null) {
+            for (HubEntry entry : this.insideEntries) keys.add(entry.groupKey());
+        } else {
+            for (HubEntry entry : this.recordings) keys.add(entry.groupKey());
+            for (HubEntry entry : this.projects) {
+                keys.add(entry.groupKey());
+                for (ReplaySummary summary : entry.project.summaries()) {
+                    if (summary != null) keys.add(ReplayGroups.recordingKey(summary.getPath()));
+                }
+            }
+        }
+        Map<String, Integer> counts = new java.util.TreeMap<>();
+        for (String key : keys) {
+            for (String tag : this.tags.of(key)) counts.merge(tag, 1, Integer::sum);
+        }
+        List<Map.Entry<String, Integer>> sorted = new ArrayList<>(counts.entrySet());
+        sorted.sort(Map.Entry.<String, Integer>comparingByValue(java.util.Comparator.reverseOrder()).thenComparing(Map.Entry.comparingByKey()));
+        Map<String, Integer> result = new LinkedHashMap<>();
+        sorted.forEach(entry -> result.put(entry.getKey(), entry.getValue()));
+        return result;
+    }
+
     private void selectPending() {
         if (this.selectAfterLoad == null) {
+            return;
+        }
+        if (this.inside != null) {
+            this.selectAfterLoad = null;
             return;
         }
         for (HubEntry entry : this.projects) {
@@ -430,32 +639,42 @@ public class ProjectHubScreen extends Screen {
         this.selectAfterLoad = null;
     }
 
-    private List<HubEntry> entriesOfTab() {
+    /**
+     * The recordings listed outside of the projects: those that are in no project, or all of them when asked for.
+     * {@code everything}: a search looks through all of them.
+     */
+    private List<HubEntry> shownRecordings(boolean everything) {
+        if (everything || showAssigned || this.projectsOf.isEmpty()) {
+            return this.recordings;
+        }
+        return this.recordings.stream().filter(entry -> this.projectsOf(entry).isEmpty()).toList();
+    }
+
+    private List<HubEntry> entriesOfTab(boolean everything) {
         return switch (this.tab) {
             case PROJECTS -> this.projects;
-            case RECORDINGS -> this.recordings;
+            case RECORDINGS -> this.shownRecordings(everything);
             case ALL -> {
                 List<HubEntry> all = new ArrayList<>(this.projects);
-                all.addAll(this.recordings);
+                all.addAll(this.shownRecordings(everything));
                 yield all;
             }
         };
     }
 
-    private String filter() {
-        return this.searchBox == null ? "" : this.searchBox.getValue().trim().toLowerCase(Locale.ROOT);
-    }
-
     private void rebuildVisible() {
         this.visible.clear();
         this.sections.clear();
-        String filter = this.filter();
-        List<HubEntry> source = this.entriesOfTab();
-        if (this.groups.isEmpty()) {
-            List<HubEntry> entries = source.stream().filter(entry -> entry.matches(filter)).toList();
+        this.query = this.searchBox == null ? HubQuery.EMPTY : HubQuery.parse(this.searchBox.getValue());
+        HubQuery filter = this.query;
+        if (this.inside != null) {
+            List<HubEntry> entries = this.insideEntries.stream().filter(entry -> entry.matches(filter)).toList();
+            this.sections.add(new Section(null, false, entries.size(), false, entries));
+        } else if (this.groups.isEmpty()) {
+            List<HubEntry> entries = this.entriesOfTab(!filter.isEmpty()).stream().filter(entry -> entry.matches(filter)).toList();
             this.sections.add(new Section(null, false, entries.size(), false, entries));
         } else {
-            this.buildGroupSections(source, filter);
+            this.buildGroupSections(this.entriesOfTab(!filter.isEmpty()), filter);
         }
         for (Section section : this.sections) {
             if (!section.collapsed()) this.visible.addAll(section.entries());
@@ -468,7 +687,7 @@ public class ProjectHubScreen extends Screen {
             this.selectedKey = this.marked.getLast();
         }
         if (this.openButton != null) {
-            this.placeCards();
+            this.placeGrid();
             this.updateActions();
         }
     }
@@ -477,8 +696,10 @@ public class ProjectHubScreen extends Screen {
      * Folders first, then the groups by name, then the cards in no group. While searching the groups are open, a
      * group with nothing found is left out and a group whose name is searched for shows all of its cards.
      */
-    private void buildGroupSections(List<HubEntry> source, String filter) {
+    private void buildGroupSections(List<HubEntry> source, HubQuery filter) {
         boolean filtering = !filter.isEmpty();
+        // A group's name is only searched for by plain words: a tag never names a group
+        String groupFilter = filter.tags().isEmpty() ? filter.text() : "";
         List<HubEntry> folders = new ArrayList<>();
         Map<String, List<HubEntry>> found = new HashMap<>();
         Map<String, Integer> totals = new HashMap<>();
@@ -495,7 +716,7 @@ public class ProjectHubScreen extends Screen {
                 if (entry.matches(filter)) ungrouped.add(entry);
             } else {
                 totals.merge(group, 1, Integer::sum);
-                if (entry.matches(filter) || ReplayGroups.nameMatches(group, filter)) {
+                if (entry.matches(filter) || ReplayGroups.nameMatches(group, groupFilter)) {
                     found.computeIfAbsent(group, name -> new ArrayList<>()).add(entry);
                 }
             }
@@ -525,6 +746,159 @@ public class ProjectHubScreen extends Screen {
         }
     }
 
+    // ---- Projects as folders ----
+
+    private void enterProject(HubEntry entry) {
+        this.inside = entry.project.project().uuid;
+        this.insideScroll = 0;
+        this.buildInside();
+        this.applyTags();
+        this.selectedKey = null;
+        this.anchorKey = null;
+        this.marked.clear();
+        // Searching starts over inside: what was typed was meant for the list of everything
+        this.searchBox.setValue("");
+        // Typing searches right away, also when a button was pressed to get here
+        this.setFocused(this.searchBox);
+        this.rebuildVisible();
+        this.placeWidgets();
+    }
+
+    private void leaveProject() {
+        UUID left = this.inside;
+        this.inside = null;
+        this.insideEntries = List.of();
+        this.searchBox.setValue("");
+        this.setFocused(this.searchBox);
+        this.rebuildVisible();
+        this.placeWidgets();
+        int index = this.indexOf("project:" + left);
+        if (index >= 0) {
+            this.select(index);
+        } else {
+            this.clearSelection();
+        }
+    }
+
+    private void openProject(@Nullable HubEntry entry) {
+        if (entry != null && entry.project != null && entry.canRunPrimary()) {
+            HubActions.open(this, entry.project.project().file(), this.currentNamespaces,
+                ProjectEditScreen.mismatchedNamespaces(entry.project.summaries()));
+        }
+    }
+
+    private void toast(Component title, @Nullable Component message) {
+        SystemToast.add(this.minecraft.gui.toastManager(), FlashbackSystemToasts.RECORDING_TOAST, title, message);
+    }
+
+    /** Recordings dropped on a project go to its end. All of them or none: one that doesn't fit stops the rest. */
+    private void addToProject(HubEntry target, List<HubEntry> dropped) {
+        ReplayProject project = target.project.project();
+        Set<Path> have = new HashSet<>();
+        ReplaySummary reference = null;
+        for (ReplaySummary summary : target.project.summaries()) {
+            if (summary != null) {
+                have.add(normal(summary.getPath()));
+                if (reference == null) reference = summary;
+            }
+        }
+        List<ReplayProject.Recording> added = new ArrayList<>();
+        for (HubEntry entry : dropped) {
+            ReplaySummary summary = entry.summary;
+            if (summary == null || !have.add(normal(summary.getPath()))) {
+                continue;
+            }
+            Component refusal = null;
+            if (!summary.canOpen()) {
+                refusal = summary.getHoverInfo() != null ? summary.getHoverInfo() : Component.literal(entry.title);
+            } else if (reference != null && !ProjectEditScreen.sameVersion(reference, summary)) {
+                refusal = Component.translatable("flashback.project.error.versions",
+                    reference.getReplayName(), ReplayProject.versionName(reference.getReplayMetadata()),
+                    summary.getReplayName(), ReplayProject.versionName(summary.getReplayMetadata()));
+            }
+            if (refusal != null) {
+                this.toast(Component.translatable("flashback.project_hub.add.refused", target.title), refusal);
+                return;
+            }
+            if (reference == null) reference = summary;
+            added.add(ReplayProject.Recording.of(summary.getPath(), summary.getReplayMetadata()));
+        }
+        if (added.isEmpty()) {
+            this.toast(Component.translatable("flashback.project_hub.add.already", target.title), null);
+            return;
+        }
+        try {
+            ProjectEdits.apply(project, ProjectEdits.append(project, added));
+            this.toast(Component.translatable("flashback.project_hub.add.done", target.title),
+                Component.translatable("flashback.project_hub.recording_count", added.size()));
+        } catch (IOException e) {
+            Flashback.LOGGER.error("Unable to add recordings to project {}", project.uuid, e);
+            this.toast(Component.translatable("flashback.project.edit.save_failed"), Component.literal(e.toString()));
+        }
+        this.selectedKey = target.key;
+        this.anchorKey = target.key;
+        this.marked.clear();
+        this.marked.add(target.key);
+        this.reload();
+    }
+
+    /** Takes the selected recordings out of the opened project. The files stay; their keyframes in the project go. */
+    private void removeFromProject() {
+        HubEntry opened = this.insideProject();
+        Set<Integer> slots = new HashSet<>();
+        for (HubEntry entry : this.selectedEntries()) {
+            if (entry.slot() >= 0) slots.add(entry.slot());
+        }
+        if (opened == null || slots.isEmpty()) {
+            return;
+        }
+        ReplayProject project = opened.project.project();
+        ProjectEdits.Change change = ProjectEdits.without(project, slots);
+        int lost = ProjectEdits.keyframesLost(project, change);
+        Runnable apply = () -> {
+            try {
+                ProjectEdits.apply(project, change);
+            } catch (IOException e) {
+                Flashback.LOGGER.error("Unable to take recordings out of project {}", project.uuid, e);
+                this.toast(Component.translatable("flashback.project.edit.save_failed"), Component.literal(e.toString()));
+            }
+            this.selectedKey = null;
+            this.anchorKey = null;
+            this.marked.clear();
+        };
+        if (lost == 0) {
+            apply.run();
+            this.setFocused(this.searchBox);
+            this.reload();
+            return;
+        }
+        this.minecraft.gui.setScreen(new ConfirmScreen(accepted -> {
+            if (accepted) {
+                apply.run();
+            }
+            this.minecraft.gui.setScreen(this);
+        }, Component.translatable("flashback.project.edit.keyframes_question"),
+            Component.translatable("flashback.project.edit.keyframes_explanation", lost),
+            Component.translatable("flashback.project_hub.remove_from_project"), CommonComponents.GUI_CANCEL));
+    }
+
+    // ---- Tags ----
+
+    private void editTags() {
+        List<HubEntry> entries = this.groupable(this.selectedEntries());
+        if (entries.isEmpty()) {
+            return;
+        }
+        Component title = entries.size() == 1 ? Component.translatable("flashback.tags.title", entries.getFirst().title)
+            : Component.translatable("flashback.tags.title_many", entries.size());
+        ItemTags tags = this.tags;
+        this.minecraft.gui.setScreen(new TagEditScreen(this, title, tags, entries.stream().map(HubEntry::groupKey).toList(), () -> {
+            if (!tags.trySave()) {
+                this.toast(Component.translatable("flashback.tags.save_failed"), null);
+            }
+        }));
+    }
+
     // ---- Groups ----
 
     private void saveGroups() {
@@ -536,7 +910,7 @@ public class ProjectHubScreen extends Screen {
 
     private void toggleGroup(GroupRow row) {
         // While searching every group is open
-        if (this.filter().isEmpty()) {
+        if (this.query.isEmpty()) {
             this.groups.setCollapsed(row.group(), !row.collapsed());
             this.saveGroups();
             this.rebuildVisible();
@@ -699,14 +1073,31 @@ public class ProjectHubScreen extends Screen {
     private void updateActions() {
         HubEntry entry = this.selected();
         boolean many = this.manySelected();
+        List<HubEntry> selection = this.selectedEntries();
+        this.tagButton.active = !this.groupable(selection).isEmpty();
+        if (this.inside != null) {
+            HubEntry opened = this.insideProject();
+            this.openButton.setMessage(Component.translatable("flashback.project_hub.open_project"));
+            this.openButton.active = opened != null && opened.canRunPrimary();
+            this.editButton.active = opened != null;
+            this.deleteButton.active = !selection.isEmpty();
+            return;
+        }
+        boolean project = entry != null && entry.project != null && !many;
+        this.openButton.setMessage(Component.translatable(project ? "flashback.project_hub.open_project" : "flashback.project_hub.open"));
         this.openButton.active = entry != null && entry.canRunPrimary() && !many;
         this.editButton.active = entry != null && entry.folder == null && !many;
-        this.deleteButton.active = !this.groupable(this.selectedEntries()).isEmpty();
+        this.deleteButton.active = !this.groupable(selection).isEmpty();
     }
 
     // ---- Actions ----
 
+    /** The main button: opens what is selected in the editor. Inside a project that is always the project. */
     private void runPrimary() {
+        if (this.inside != null) {
+            this.openProject(this.insideProject());
+            return;
+        }
         HubEntry entry = this.selected();
         if (entry == null || !entry.canRunPrimary() || this.manySelected()) {
             return;
@@ -716,9 +1107,18 @@ public class ProjectHubScreen extends Screen {
                 entry.summary.hasNamespaceMismatch() ? entry.summary.getReplayMetadata().namespacesForRegistries : null);
         } else if (entry.folder != null) {
             this.minecraft.gui.setScreen(new SelectReplayScreen(this, entry.folder));
-        } else if (entry.project != null) {
-            HubActions.open(this, entry.project.project().file(), this.currentNamespaces,
-                ProjectEditScreen.mismatchedNamespaces(entry.project.summaries()));
+        } else {
+            this.openProject(entry);
+        }
+    }
+
+    /** Double click and Enter: a project opens like a folder and shows its recordings, anything else opens in the editor. */
+    private void activate() {
+        HubEntry entry = this.selected();
+        if (this.inside == null && entry != null && entry.project != null && !this.manySelected()) {
+            this.enterProject(entry);
+        } else {
+            this.runPrimary();
         }
     }
 
@@ -730,6 +1130,11 @@ public class ProjectHubScreen extends Screen {
     }
 
     private void editSelected() {
+        HubEntry opened = this.insideProject();
+        if (opened != null) {
+            this.minecraft.gui.setScreen(ProjectEditScreen.edit(this, opened.project.project()));
+            return;
+        }
         HubEntry entry = this.selected();
         if (entry == null) {
             return;
@@ -743,6 +1148,11 @@ public class ProjectHubScreen extends Screen {
 
     /** Recordings are deleted from the disk; of a project only the project itself, its recordings stay. */
     private void deleteSelected() {
+        if (this.inside != null) {
+            // Inside a project nothing is deleted from the disk
+            this.removeFromProject();
+            return;
+        }
         List<HubEntry> entries = this.groupable(this.selectedEntries());
         if (entries.isEmpty()) {
             return;
@@ -796,12 +1206,14 @@ public class ProjectHubScreen extends Screen {
                     Files.deleteIfExists(entry.summary.getPath());
                 }
                 this.groups.assign(entry.groupKey(), null);
+                this.tags.forget(entry.groupKey());
             } catch (IOException e) {
                 Flashback.LOGGER.error("Unable to delete {}", entry.title, e);
                 failed.add(entry.title);
             }
         }
         this.saveGroups();
+        this.tags.trySave();
         if (!failed.isEmpty()) {
             SystemToast.add(this.minecraft.gui.toastManager(), FlashbackSystemToasts.RECORDING_TOAST,
                 Component.translatable("flashback.project_hub.delete.failed"), Component.literal(String.join(", ", failed)));
@@ -814,10 +1226,14 @@ public class ProjectHubScreen extends Screen {
     public boolean keyPressed(KeyEvent event) {
         boolean enter = event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER;
         if (enter && !(this.getFocused() instanceof AbstractButton)) {
-            this.runPrimary();
+            this.activate();
             return true;
         }
         boolean typing = this.searchBox.isFocused() && !this.searchBox.getValue().isEmpty();
+        if (event.key() == GLFW.GLFW_KEY_BACKSPACE && !typing && this.inside != null) {
+            this.leaveProject();
+            return true;
+        }
         if (event.isSelectAll() && !typing) {
             this.selectAllVisible();
             return true;
@@ -906,6 +1322,12 @@ public class ProjectHubScreen extends Screen {
             this.scrollToMouse(y);
             return true;
         }
+        Chip chip = this.chipAt(x, y);
+        if (chip != null) {
+            this.clickChip(chip);
+            this.setFocused(this.searchBox);
+            return true;
+        }
         GroupRow row = this.groupRowAt(x, y);
         if (row != null) {
             int icon = this.groupIconAt(row, x);
@@ -951,32 +1373,43 @@ public class ProjectHubScreen extends Screen {
         this.dragged = List.of();
         if (doubleClick && alreadySelected && !this.manySelected()) {
             this.pressIndex = -1;
-            this.runPrimary();
+            this.activate();
         }
         return true;
     }
 
-    /** The group a drop at this point goes to: a group row, or the group of the card under it. Null: nowhere. */
+    /**
+     * Where a drop at this point goes: recordings dropped on a project go into it; otherwise to a group row, or the
+     * group of the card under it. Null: nowhere.
+     */
     @Nullable
-    private Optional<String> dropTarget(double x, double y) {
+    private Drop dropTarget(double x, double y) {
         GroupRow row = this.groupRowAt(x, y);
         if (row != null) {
-            return Optional.ofNullable(row.group());
+            return new Drop(null, row.group());
         }
         int index = this.cardAt(x, y);
         if (index < 0 || this.dragged.contains(this.visible.get(index))) {
             return null;
         }
-        String key = this.visible.get(index).groupKey();
-        return key == null ? null : Optional.ofNullable(this.groups.groupOf(key));
+        HubEntry under = this.visible.get(index);
+        if (under.project != null && this.dragged.stream().allMatch(entry -> entry.summary != null)) {
+            return new Drop(under, null);
+        }
+        String key = under.groupKey();
+        return key == null || this.groupRows.isEmpty() ? null : new Drop(null, this.groups.groupOf(key));
     }
 
     private void drop(double x, double y) {
-        Optional<String> target = this.dropTarget(x, y);
+        Drop target = this.dropTarget(x, y);
         if (target == null) {
             return;
         }
-        String group = target.orElse(null);
+        if (target.project() != null) {
+            this.addToProject(target.project(), List.copyOf(this.dragged));
+            return;
+        }
+        String group = target.group();
         for (HubEntry entry : this.dragged) {
             this.groups.assign(entry.groupKey(), group);
         }
@@ -993,7 +1426,7 @@ public class ProjectHubScreen extends Screen {
             return true;
         }
         if (this.pressIndex >= 0 && this.pressIndex < this.visible.size()) {
-            if (this.dragged.isEmpty() && !this.groupRows.isEmpty()
+            if (this.dragged.isEmpty() && this.inside == null && (!this.groupRows.isEmpty() || !this.projects.isEmpty())
                     && Math.abs(event.x() - this.pressX) + Math.abs(event.y() - this.pressY) > 6) {
                 this.dragged = this.groupable(this.isMarked(this.pressIndex) ? this.selectedEntries() : List.of(this.visible.get(this.pressIndex)));
             }
@@ -1071,11 +1504,16 @@ public class ProjectHubScreen extends Screen {
     // ---- Scrolling ----
 
     private double scroll() {
-        return this.scrollByTab[this.tab.ordinal()];
+        return this.inside != null ? this.insideScroll : this.scrollByTab[this.tab.ordinal()];
     }
 
     private void setScroll(double value) {
-        this.scrollByTab[this.tab.ordinal()] = Mth.clamp(value, 0, this.maxScroll());
+        double clamped = Mth.clamp(value, 0, this.maxScroll());
+        if (this.inside != null) {
+            this.insideScroll = clamped;
+        } else {
+            this.scrollByTab[this.tab.ordinal()] = clamped;
+        }
     }
 
     private int maxScroll() {
@@ -1115,6 +1553,7 @@ public class ProjectHubScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         this.drawBars(graphics);
+        this.drawChips(graphics, mouseX, mouseY);
         this.drawGrid(graphics, mouseX, mouseY);
         this.drawInfo(graphics);
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
@@ -1136,7 +1575,43 @@ public class ProjectHubScreen extends Screen {
             graphics.fill(this.margin, y, this.margin + 3, y + 7, HubStyle.ACCENT);
             graphics.text(this.font, this.wordmark(), this.margin + 7, y, HubStyle.TEXT, false);
         }
-        HubStyle.searchField(graphics, this.font, this.searchBox, "flashback.project_hub.search", this.searchX, this.searchY, this.searchWidth);
+        HubStyle.searchField(graphics, this.font, this.searchBox,
+            this.inside != null ? "flashback.project_hub.search.inside" : "flashback.project_hub.search", this.searchX, this.searchY, this.searchWidth);
+        HubEntry opened = this.insideProject();
+        if (opened != null) {
+            // Where we are: the name of the opened project, and how much is in it
+            int y = this.stripHeight + HEADER_HEIGHT - 22 + (22 - this.font.lineHeight) / 2;
+            int room = this.searchX - 10 - this.crumbX;
+            Component name = Component.literal(HubStyle.fit(this.font, opened.title, room)).withStyle(ChatFormatting.BOLD);
+            graphics.text(this.font, name, this.crumbX, y, HubStyle.TEXT, false);
+            String detail = I18n.get("flashback.project_hub.recording_count", opened.project.project().recordings.size())
+                + (opened.duration == null ? "" : "  ·  " + opened.duration);
+            int detailX = this.crumbX + this.font.width(name) + 8;
+            graphics.text(this.font, HubStyle.fit(this.font, detail, this.searchX - 10 - detailX), detailX, y, HubStyle.MUTED, false);
+        }
+    }
+
+    private void drawChips(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+        Chip hovered = this.chipAt(mouseX, mouseY);
+        int y = this.chipY();
+        for (Chip chip : this.chips) {
+            if (chip.tag() != null) {
+                HubStyle.chip(graphics, this.font, chip.label(), chip.x(), y, chip.width(), CHIP_HEIGHT, chip.on() ? 2 : 0, chip == hovered);
+                continue;
+            }
+            // A check box: this one is a setting of the list, not something searched for
+            boolean lit = chip == hovered;
+            int box = chip.x() + 4;
+            HubStyle.border(graphics, box, y + 3, 8, 8, chip.on() ? HubStyle.ACCENT : lit ? HubStyle.MUTED : HubStyle.FAINT);
+            if (chip.on()) {
+                graphics.fill(box + 2, y + 5, box + 6, y + 9, HubStyle.ACCENT);
+            }
+            graphics.text(this.font, chip.label(), box + 13, y + (CHIP_HEIGHT - this.font.lineHeight) / 2 + 1,
+                chip.on() || lit ? HubStyle.TEXT : HubStyle.MUTED, false);
+        }
+        if (hovered != null && hovered.tag() == null) {
+            graphics.setTooltipForNextFrame(this.font, this.font.split(Component.translatable("flashback.project_hub.show_assigned.hint"), 240), mouseX, mouseY);
+        }
     }
 
     private void drawGrid(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
@@ -1194,12 +1669,20 @@ public class ProjectHubScreen extends Screen {
                 graphics.fill(this.cardX[i], y, this.cardX[i] + this.cardWidth, y + this.cardHeight, 0x90000000);
             }
         }
-        Optional<String> target = this.dropTarget(mouseX, mouseY);
+        Drop target = this.dropTarget(mouseX, mouseY);
         if (target == null) {
             return;
         }
+        if (target.project() != null) {
+            int index = this.visible.indexOf(target.project());
+            if (index >= 0) {
+                HubStyle.border(graphics, this.cardX[index] - 1, this.gridY + this.cardY[index] - scroll - 1,
+                    this.cardWidth + 2, this.cardHeight + 2, HubStyle.ACCENT);
+            }
+            return;
+        }
         for (GroupRow row : this.groupRows) {
-            if (Objects.equals(row.group(), target.orElse(null))) {
+            if (Objects.equals(row.group(), target.group())) {
                 HubStyle.border(graphics, this.gridX, this.gridY + row.y() - scroll, this.gridWidth, GROUP_ROW_HEIGHT, HubStyle.ACCENT);
             }
         }
@@ -1211,8 +1694,10 @@ public class ProjectHubScreen extends Screen {
             return;
         }
         String what = this.dragged.size() == 1 ? this.dragged.getFirst().title : I18n.get("flashback.project_hub.selected", this.dragged.size());
-        Optional<String> target = this.dropTarget(mouseX, mouseY);
-        String text = target == null ? what : what + " → " + target.orElseGet(() -> I18n.get("flashback.project_hub.groups.ungrouped"));
+        Drop target = this.dropTarget(mouseX, mouseY);
+        String where = target == null ? null : target.project() != null ? target.project().title
+            : target.group() != null ? target.group() : I18n.get("flashback.project_hub.groups.ungrouped");
+        String text = target == null ? what : what + " → " + where;
         HubStyle.badge(graphics, this.font, HubStyle.fit(this.font, text, 260), mouseX + 10, mouseY + 6, false,
             target == null ? HubStyle.MUTED : HubStyle.ACCENT);
     }
@@ -1224,7 +1709,7 @@ public class ProjectHubScreen extends Screen {
         graphics.fill(x, y, x + 3, y + GROUP_ROW_HEIGHT, HubStyle.groupColour(row.group()));
         int textY = y + (GROUP_ROW_HEIGHT - this.font.lineHeight) / 2 + 1;
         int textX = x + 9;
-        if (this.filter().isEmpty()) {
+        if (this.query.isEmpty()) {
             graphics.text(this.font, row.collapsed() ? "▶" : "▼", textX, textY, hovered ? HubStyle.ACCENT : HubStyle.MUTED, false);
             textX += 12;
         }
@@ -1252,11 +1737,16 @@ public class ProjectHubScreen extends Screen {
         } else if (this.loadFailed) {
             message = Component.translatable("flashback.project_hub.load_failed");
             colour = HubStyle.ERROR;
-        } else if (!this.filter().isEmpty()) {
+        } else if (!this.query.isEmpty()) {
             message = Component.translatable("flashback.project_hub.empty.search");
+        } else if (this.inside != null) {
+            message = Component.translatable("flashback.project_hub.empty.inside");
+        } else if (this.tab == Tab.PROJECTS) {
+            message = Component.translatable("flashback.project_hub.empty.projects");
         } else {
-            message = Component.translatable(this.tab == Tab.PROJECTS
-                ? "flashback.project_hub.empty.projects" : "flashback.project_hub.empty.recordings");
+            // Nothing to list, but there are recordings: all of them are in projects
+            message = Component.translatable(this.tab == Tab.RECORDINGS && !this.recordings.isEmpty()
+                ? "flashback.project_hub.empty.all_assigned" : "flashback.project_hub.empty.recordings");
         }
         List<FormattedCharSequence> lines = this.font.split(message, Math.min(this.gridWidth - 20, 300));
         int lineHeight = this.font.lineHeight + 2;
@@ -1272,12 +1762,28 @@ public class ProjectHubScreen extends Screen {
         int background = selected ? HubStyle.CARD_SELECTED : hovered ? HubStyle.CARD_HOVER : HubStyle.CARD;
         graphics.fill(x, y, x + this.cardWidth, y + this.cardHeight, background);
 
-        boolean unavailable = entry.isUnavailable();
+        boolean unavailable = entry.isBroken();
         int titleColour = unavailable ? HubStyle.ERROR
             : entry.summary != null && entry.summary.hasWarning() ? HubStyle.WARNING : HubStyle.TEXT;
-        String status = unavailable ? I18n.get(entry.project != null ? "flashback.project_hub.badge.broken" : "flashback.project_hub.badge.incompatible")
-            : entry.project != null ? I18n.get("flashback.project_hub.badge.project") : null;
-        int statusColour = unavailable ? HubStyle.ERROR : HubStyle.ACCENT;
+        // The label on the picture: what is wrong, else what kind of card this is
+        String status;
+        int statusColour = HubStyle.ACCENT;
+        if (unavailable) {
+            status = I18n.get(entry.missing ? "flashback.project_hub.badge.missing"
+                : entry.project != null ? "flashback.project_hub.badge.broken" : "flashback.project_hub.badge.incompatible");
+            statusColour = HubStyle.ERROR;
+        } else if (entry.project != null) {
+            status = I18n.get(entry.project.isEmpty() ? "flashback.project_hub.badge.empty" : "flashback.project_hub.badge.project");
+            if (entry.project.isEmpty()) statusColour = HubStyle.MUTED;
+        } else if (entry.slot() >= 0) {
+            status = String.valueOf(entry.slot() + 1);
+        } else {
+            List<String> owners = this.projectsOf(entry);
+            status = owners.isEmpty() ? null : owners.size() == 1 ? I18n.get("flashback.project_hub.badge.in_project", owners.getFirst())
+                : I18n.get("flashback.project_hub.badge.in_projects", owners.size());
+            statusColour = HubStyle.MUTED;
+        }
+        String tagLine = entry.tagLine();
 
         if (this.compact) {
             int thumbX = x + 3;
@@ -1291,7 +1797,8 @@ public class ProjectHubScreen extends Screen {
             int textX = thumbX + thumbWidth + 6;
             int textWidth = x + this.cardWidth - 4 - textX;
             graphics.text(this.font, HubStyle.fit(this.font, entry.title, textWidth), textX, y + 7, titleColour, false);
-            graphics.text(this.font, HubStyle.fit(this.font, unavailable ? status : entry.detail, textWidth), textX, y + 20,
+            String detail = unavailable ? status : tagLine.isEmpty() ? entry.detail : entry.detail + "  " + tagLine;
+            graphics.text(this.font, HubStyle.fit(this.font, detail, textWidth), textX, y + 20,
                 unavailable ? statusColour : entry.project != null ? HubStyle.ACCENT : HubStyle.MUTED, false);
         } else {
             if (entry.project != null) {
@@ -1305,6 +1812,11 @@ public class ProjectHubScreen extends Screen {
             }
             if (status != null) {
                 HubStyle.badge(graphics, this.font, HubStyle.fit(this.font, status, this.cardWidth - 12), x + 3, y + 3, false, statusColour);
+            }
+            if (!tagLine.isEmpty()) {
+                int room = this.cardWidth - 12 - (entry.duration == null ? 0 : this.font.width(entry.duration) + 10);
+                HubStyle.badge(graphics, this.font, HubStyle.fit(this.font, tagLine, room), x + 3,
+                    y + this.thumbHeight - this.font.lineHeight - 4, false, HubStyle.TAG);
             }
             int textWidth = this.cardWidth - 10;
             graphics.text(this.font, HubStyle.fit(this.font, entry.title, textWidth), x + 5, y + this.thumbHeight + 5, titleColour, false);
@@ -1346,7 +1858,7 @@ public class ProjectHubScreen extends Screen {
         int colour = HubStyle.TEXT;
         if (selection.size() > 1) {
             title = I18n.get("flashback.project_hub.selected", selection.size());
-            detail = I18n.get("flashback.project_hub.selected.hint");
+            detail = I18n.get(this.inside != null ? "flashback.project_hub.selected.hint.inside" : "flashback.project_hub.selected.hint");
             colour = HubStyle.ACCENT;
         } else if (selection.size() == 1) {
             HubEntry entry = selection.getFirst();
@@ -1354,9 +1866,11 @@ public class ProjectHubScreen extends Screen {
             detail = entry.detail;
             if (entry.duration != null) detail += "  ·  " + entry.duration;
             if (entry.summary != null && entry.summary.getWorldName() != null) detail += "  ·  " + entry.summary.getWorldName();
+            if (!entry.tags.isEmpty()) detail += "  ·  " + entry.tagLine();
         } else {
             if (!this.visible.isEmpty()) {
-                graphics.text(this.font, HubStyle.fit(this.font, I18n.get("flashback.project_hub.hint"), width), this.infoX, this.infoY + 5, HubStyle.FAINT, false);
+                String hint = I18n.get(this.inside != null ? "flashback.project_hub.hint.inside" : "flashback.project_hub.hint");
+                graphics.text(this.font, HubStyle.fit(this.font, hint, width), this.infoX, this.infoY + 5, HubStyle.FAINT, false);
             }
             return;
         }
