@@ -672,6 +672,13 @@ public class ReplayUI {
             EditorState editorState = EditorStateManager.getCurrent();
             Sizing sizing = editorState == null ? Sizing.KEEP_ASPECT_RATIO : editorState.replayVisuals.sizing;
 
+            // Flashback 3.0: with two cameras a narrower output format (e.g. 9:16) only changes the render window and the
+            // export. The free view keeps its shape, the render window crops its picture to the output format.
+            if (sizing == Sizing.CHANGE_ASPECT_RATIO && DualCamera.isActive()
+                    && editorState.replayVisuals.changeAspectRatio.aspectRatio() < ImGui.getMainViewport().getSizeX() / ImGui.getMainViewport().getSizeY()) {
+                sizing = Sizing.KEEP_ASPECT_RATIO;
+            }
+
             if (sizing == Sizing.KEEP_ASPECT_RATIO || sizing == Sizing.CHANGE_ASPECT_RATIO) {
                 float aspectRatio;
                 if (sizing == Sizing.KEEP_ASPECT_RATIO) {

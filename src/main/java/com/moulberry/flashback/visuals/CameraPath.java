@@ -59,7 +59,9 @@ public class CameraPath {
             }
         }
 
-        if (lastEditorStateModCount != state.modCount || lastCursorTick != replayTick || anchorSignature != lastAnchorSignature) {
+        long visibleRange = ((long) com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart << 32) | (com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd & 0xFFFFFFFFL);
+        if (lastEditorStateModCount != state.modCount || lastCursorTick != replayTick || anchorSignature != lastAnchorSignature
+                || visibleRange != lastVisibleRange) {
             CameraPathArgs cameraPathArgs;
 
             long stamp = state.acquireRead();
@@ -69,7 +71,6 @@ public class CameraPath {
                 state.release(stamp);
             }
 
-            long visibleRange = ((long) com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart << 32) | (com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd & 0xFFFFFFFFL);
             if (lastEditorStateModCount != state.modCount || !cameraPathArgs.equals(lastCameraPathArgs) || visibleRange != lastVisibleRange
                     || anchorSignature != lastAnchorSignature) {
                 lastCameraPathArgs = cameraPathArgs;
@@ -300,6 +301,15 @@ public class CameraPath {
 
     private static void renderPath(BufferBuilder bufferBuilder, int fromTick, int toTick,
             EditorState editorState, Vector3d offset, CapturingKeyframeHandler handler, float opacity) {
+        // Only the part of the path inside the range picked above the timeline is drawn
+        if (com.moulberry.flashback.editor.ui.PathEditor.hasVisibleRange()) {
+            fromTick = Math.max(fromTick, com.moulberry.flashback.editor.ui.PathEditor.visibleRangeStart);
+            toTick = Math.min(toTick, com.moulberry.flashback.editor.ui.PathEditor.visibleRangeEnd);
+            if (fromTick >= toTick) {
+                return;
+            }
+        }
+
         Vector3d lastPosition = null;
 
         int step = (toTick - fromTick) / 2000 + 1;

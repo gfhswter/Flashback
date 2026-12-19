@@ -109,6 +109,8 @@ public class PathEditor {
     // Changes when an entity followed by a track-entity camera moves, so the path gets rebuilt around it
     private static long anchorSignature = 0;
     private static long samplesAnchorSignature = 0;
+    private static int samplesRangeStart = -1;
+    private static int samplesRangeEnd = -1;
 
     // Projection of the last rendered main frame
     private static Matrix4f projection;
@@ -123,8 +125,8 @@ public class PathEditor {
      * or open the entity menu.
      */
     /**
-     * Visible range picked on the timeline ruler (Shift+drag). Only camera keyframes inside it are shown and clickable
-     * in the 3D view, so a busy path stays usable. -1 = no range, everything is visible.
+     * Visible range picked on the bar above the timeline. Only the camera keyframes and the part of the path inside it
+     * are shown in the 3D view, so a busy path stays usable. -1 = no range, everything is visible.
      */
     public static int visibleRangeStart = -1;
     public static int visibleRangeEnd = -1;
@@ -180,13 +182,16 @@ public class PathEditor {
             TimelineWindow.getSelectedKeyframesList().removeIf(k -> !k.checkValid(scene));
 
             boolean anchorMoved = samplesAnchorSignature != anchorSignature;
-            if (samplesState != state || samplesModCount != state.modCount || samplesSceneIndex != state.getSceneIndex() || anchorMoved) {
+            if (samplesState != state || samplesModCount != state.modCount || samplesSceneIndex != state.getSceneIndex() || anchorMoved
+                    || samplesRangeStart != visibleRangeStart || samplesRangeEnd != visibleRangeEnd) {
                 // Fewer samples while things are changing every frame (dragging, or the tracked entity is moving)
                 rebuildSamples(state, scene, stamp, modal || (anchorMoved && samplesState == state) ? 300 : 800);
                 samplesState = state;
                 samplesModCount = state.modCount;
                 samplesSceneIndex = state.getSceneIndex();
                 samplesAnchorSignature = anchorSignature;
+                samplesRangeStart = visibleRangeStart;
+                samplesRangeEnd = visibleRangeEnd;
             }
         } finally {
             state.release(stamp);
@@ -354,7 +359,10 @@ public class PathEditor {
         ImDrawList drawList = ImGui.getBackgroundDrawList();
         drawList.pushClipRect(frameLeft, frameTop, frameLeft + ReplayUI.frameWidth, frameTop + ReplayUI.frameHeight, true);
         try {
-            drawPath(drawList);
+            // The "camera path" checkbox in the visuals window hides the line here too, the dots stay clickable
+            if (state.replayVisuals.cameraPath) {
+                drawPath(drawList);
+            }
             drawPoints(drawList, hoveredPoint);
             if (gizmoCentre != null && (mode == Mode.NONE || mode == Mode.AXIS_DRAG)) {
                 int activeAxis = mode == Mode.AXIS_DRAG ? axisConstraint : hoveredAxis;
@@ -490,6 +498,10 @@ public class PathEditor {
             if (changeType == null || !isCameraChange(changeType)) continue;
             first = Math.min(first, track.keyframesByTick.firstKey());
             last = Math.max(last, track.keyframesByTick.lastKey());
+        }
+        if (first < last && hasVisibleRange()) {
+            first = Math.max(first, visibleRangeStart);
+            last = Math.min(last, visibleRangeEnd);
         }
         if (first >= last) {
             return;
