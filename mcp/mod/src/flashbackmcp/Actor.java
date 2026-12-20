@@ -52,6 +52,7 @@ final class Actor {
             throw new ToolError("The character is performing already. Send stop first.");
         }
         stop = false;
+        exact = Game.bool(args, "exact", false);
         int done = 0;
         boolean pauses = Minecraft.getInstance().options.pauseOnLostFocus;
         long end = System.currentTimeMillis() + 240_000;
@@ -124,20 +125,51 @@ final class Actor {
         KeyMapping.click(InputConstants.getKey(key.saveString()));
     }
 
+    private static boolean exact;
     private static long turned;
+    private static float yawSpeed, pitchSpeed;
+    /** Slow drifting numbers, so that nothing is ever quite straight. */
+    private static float drift(double seconds, double phase) {
+        return (float) (Math.sin(seconds * 0.9 + phase) * 0.6 + Math.sin(seconds * 2.3 + phase * 1.7) * 0.3 + Math.sin(seconds * 5.1 + phase * 0.6) * 0.1);
+    }
 
-    /** Turns like a hand with a mouse does: fast at first, then slower, as fast at any frame rate. True when it looks there. */
+    /**
+     * Turns like a hand with a mouse does: it speeds up, is fast, and slows down before it is there, as fast at any frame
+     * rate. A hand is never quite still either. True when it looks there.
+     */
     private static boolean turn(LocalPlayer player, float yaw, float pitch) {
+        return turn(player, yaw, pitch, 0.35f);
+    }
+
+    private static boolean turn(LocalPlayer player, float yaw, float pitch, float unrest) {
         long now = System.nanoTime();
-        double seconds = Math.clamp((now - turned) / 1.0e9, 0.001, 0.1);
+        double passed = (now - turned) / 1.0e9;
+        if (passed > 0.25) {
+            yawSpeed = pitchSpeed = 0;
+        }
+        float seconds = (float) Math.clamp(passed, 0.001, 0.1);
         turned = now;
-        float part = (float) (1.0 - Math.exp(-12.0 * seconds));
-        float most = (float) (720.0 * seconds);
+        if (!exact) {
+            yaw += drift(now / 1.0e9, 0) * unrest;
+            pitch += drift(now / 1.0e9, 4) * unrest * 0.7f;
+        }
         float byYaw = Mth.wrapDegrees(yaw - player.getYRot());
-        float byPitch = pitch - player.getXRot();
-        player.setYRot(player.getYRot() + Math.clamp(byYaw * part, -most, most));
-        player.setXRot(Math.clamp(player.getXRot() + Math.clamp(byPitch * part, -most, most), -90.0f, 90.0f));
+        float byPitch = Math.clamp(pitch, -90.0f, 90.0f) - player.getXRot();
+        yawSpeed = speed(yawSpeed, byYaw, seconds);
+        pitchSpeed = speed(pitchSpeed, byPitch, seconds);
+        player.setYRot(player.getYRot() + limit(yawSpeed * seconds, byYaw));
+        player.setXRot(Math.clamp(player.getXRot() + limit(pitchSpeed * seconds, byPitch), -90.0f, 90.0f));
         return Math.abs(byYaw) < 1.5f && Math.abs(byPitch) < 1.5f;
+    }
+
+    private static float speed(float speed, float left, float seconds) {
+        float wanted = Math.clamp(left * (exact ? 12.0f : 9.0f), -720.0f, 720.0f);
+        return exact ? wanted : speed + (wanted - speed) * (1.0f - (float) Math.exp(-22.0f * seconds));
+    }
+
+    /** Never past the goal. */
+    private static float limit(float by, float left) {
+        return Math.abs(by) > Math.abs(left) && by * left > 0 ? left : by;
     }
 
     private static Vec3 place(JsonElement target, boolean feet) {
@@ -158,6 +190,9 @@ final class Actor {
                 }
                 double near = Game.number(json, "distance", json.get("to").isJsonArray() ? 0.4 : 2.5);
                 double[] best = {Double.MAX_VALUE, 0};
+                double phase = Math.random() * 100;
+                // Somebody who walks a longer way glances to the side now and then
+                double[] glance = {1500 + Math.random() * 2500, 0, 0};
                 return (minecraft, player, keys, passed) -> {
                     Vec3 to = place(json.get("to"), true);
                     double dx = to.x - player.getX();
@@ -175,9 +210,34 @@ final class Actor {
                             + ". Look at the blocks there and go around in several steps.");
                     }
                     float[] angles = Cameras.angles(player.getEyePosition(), to.add(0, player.getEyeHeight(), 0));
-                    turn(player, angles[0], Math.clamp(angles[1], -35.0f, 35.0f));
+                    float look = angles[0], down = Math.clamp(angles[1], -35.0f, 35.0f);
+                    boolean glancing = false;
+                    if (!exact && away > 6.0) {
+                        // Looks a bit down at the way, and not all the time at the same spot
+                        look += drift(passed / 1000.0, phase) * 3.5f;
+                        down += 4.0f + drift(passed / 1400.0, phase + 9) * 3.0f;
+                        if (passed > glance[0] && glance[1] == 0) {
+                            glance[1] = (Math.random() < 0.5 ? -1 : 1) * (18 + Math.random() * 20);
+                            glance[2] = passed + 350 + Math.random() * 450;
+                        }
+                        if (glance[1] != 0) {
+                            if (passed < glance[2]) {
+                                look += (float) glance[1];
+                                glancing = true;
+                            } else {
+                                glance[0] = passed + 2500 + Math.random() * 4500;
+                                glance[1] = 0;
+                            }
+                        }
+                    }
+                    turn(player, look, down);
                     // Turns on the spot when it has to go another way. Close to the goal it has to aim better, or it runs circles around it
                     keys.keyUp.setDown(Math.abs(Mth.wrapDegrees(angles[0] - player.getYRot())) < (away < 4.0 ? 15.0f : 60.0f));
+                    // While it looks aside it still goes where it wants to
+                    float off = Mth.wrapDegrees(angles[0] - player.getYRot());
+                    if (glancing && Math.abs(off) > 14.0f) {
+                        (off < 0 ? keys.keyLeft : keys.keyRight).setDown(true);
+                    }
                     keys.keySprint.setDown(name.equals("run") && away > 2.5);
                     if (away <= 2.5 && near < 2.5) {
                         player.setSprinting(false);
@@ -200,8 +260,20 @@ final class Actor {
                 };
             }
             case "wait" -> {
+                float[] rest = new float[3];
+                double phase = Math.random() * 100;
                 return (minecraft, player, keys, passed) -> {
                     keys.keyShift.setDown(sneak);
+                    if (!exact && millis >= 600) {
+                        // Nobody who waits is a statue
+                        if (rest[2] == 0) {
+                            rest[0] = player.getYRot();
+                            rest[1] = player.getXRot();
+                            rest[2] = 1;
+                        }
+                        float fade = Math.min(1.0f, passed / 800.0f);
+                        turn(player, rest[0] + drift(passed / 1300.0, phase) * 5.0f * fade, rest[1] + drift(passed / 1700.0, phase + 5) * 2.5f * fade, 0.3f);
+                    }
                     return passed >= Math.max(50, millis);
                 };
             }

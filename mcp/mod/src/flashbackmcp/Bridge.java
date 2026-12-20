@@ -48,6 +48,7 @@ public final class Bridge {
         // One group that doesn't fit the installed Flashback must not take the others down
         register("basics", Basics::register);
         register("timeline", Timeline::register);
+        register("cuts", Cuts::register);
         register("camera", Cameras::register);
         register("entities", Entities::register);
         register("world", WorldEdits::register);
@@ -55,6 +56,7 @@ public final class Bridge {
         register("export", Exports::register);
         register("recording", Recordings::register);
         register("actor", Actor::register);
+        register("scenes", Scenes::register);
         register("conversions", Conversions::register);
         TOOLS.put("list_tools", args -> GSON.toJsonTree(TOOLS.keySet()));
 
