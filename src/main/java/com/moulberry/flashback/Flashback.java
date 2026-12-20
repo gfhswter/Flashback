@@ -298,6 +298,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         com.moulberry.flashback.overdub.OverdubSession.register();
         com.moulberry.flashback.worldbuild.BuildCommands.register();
         com.moulberry.flashback.worldbuild.BuildTools.register();
+        GameModeShortcut.register();
 
         Path recordingFolder = TempFolderProvider.getTypedTempFolder(TempFolderProvider.TempFolderType.RECORDING);
         if (Files.exists(recordingFolder)) {
