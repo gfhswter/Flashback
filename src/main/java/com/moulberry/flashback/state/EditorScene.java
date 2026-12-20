@@ -51,6 +51,18 @@ public class EditorScene {
         this.history.push(this, entry);
     }
 
+    /** A step for a change that is already in the scene. */
+    public void pushApplied(EditorSceneHistoryEntry entry) {
+        if (entry.undo().isEmpty() && entry.redo().isEmpty()) {
+            return;
+        }
+        this.history.pushApplied(entry);
+    }
+
+    public int historyRevision() {
+        return this.history.revision();
+    }
+
     public void undo(Consumer<String> descriptionConsumer) {
         this.history.undo(this, descriptionConsumer);
     }

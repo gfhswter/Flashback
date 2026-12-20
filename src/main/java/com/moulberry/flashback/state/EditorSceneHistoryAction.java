@@ -217,6 +217,99 @@ public interface EditorSceneHistoryAction {
         }
     }
 
+    /** What a track looks like in the list: shown or not, its own name and its own colour. */
+    record SetTrackLook(int trackIndex, boolean enabled, String customName, int customColour) implements EditorSceneHistoryAction {
+        @Override
+        public void apply(EditorScene editorScene) {
+            if (this.trackIndex >= 0 && this.trackIndex < editorScene.keyframeTracks.size()) {
+                KeyframeTrack keyframeTrack = editorScene.keyframeTracks.get(this.trackIndex);
+                keyframeTrack.enabled = this.enabled;
+                keyframeTrack.customName = this.customName;
+                keyframeTrack.customColour = this.customColour;
+                keyframeTrack.nameEditField = null;
+            }
+        }
+
+        public static class TypeAdapter implements JsonSerializer<SetTrackLook>, JsonDeserializer<SetTrackLook> {
+            @Override
+            public SetTrackLook deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
+                JsonObject jsonObject = json.getAsJsonObject();
+                return new SetTrackLook(jsonObject.get("trackIndex").getAsInt(), jsonObject.get("enabled").getAsBoolean(),
+                    jsonObject.has("customName") ? jsonObject.get("customName").getAsString() : null,
+                    jsonObject.has("customColour") ? jsonObject.get("customColour").getAsInt() : 0);
+            }
+
+            @Override
+            public JsonElement serialize(SetTrackLook src, Type typeOfSrc, JsonSerializationContext context) {
+                JsonObject jsonObject = new JsonObject();
+                jsonObject.addProperty("action_type", "set_track_look");
+                jsonObject.addProperty("trackIndex", src.trackIndex);
+                jsonObject.addProperty("enabled", src.enabled);
+                if (src.customName != null) {
+                    jsonObject.addProperty("customName", src.customName);
+                }
+                if (src.customColour != 0) {
+                    jsonObject.addProperty("customColour", src.customColour);
+                }
+                return jsonObject;
+            }
+        }
+    }
+
+    /** A track taken out of one place in the list and put into another. */
+    record MoveTrack(int from, int to) implements EditorSceneHistoryAction {
+        @Override
+        public void apply(EditorScene editorScene) {
+            int size = editorScene.keyframeTracks.size();
+            if (this.from >= 0 && this.from < size && this.to >= 0 && this.to < size && this.from != this.to) {
+                editorScene.keyframeTracks.add(this.to, editorScene.keyframeTracks.remove(this.from));
+            }
+        }
+
+        public static class TypeAdapter implements JsonSerializer<MoveTrack>, JsonDeserializer<MoveTrack> {
+            @Override
+            public MoveTrack deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
+                JsonObject jsonObject = json.getAsJsonObject();
+                return new MoveTrack(jsonObject.get("from").getAsInt(), jsonObject.get("to").getAsInt());
+            }
+
+            @Override
+            public JsonElement serialize(MoveTrack src, Type typeOfSrc, JsonSerializationContext context) {
+                JsonObject jsonObject = new JsonObject();
+                jsonObject.addProperty("action_type", "move_track");
+                jsonObject.addProperty("from", src.from);
+                jsonObject.addProperty("to", src.to);
+                return jsonObject;
+            }
+        }
+    }
+
+    /** The part of the timeline that is rendered, between the "in" and the "out" point. */
+    record SetExportRange(int start, int end) implements EditorSceneHistoryAction {
+        @Override
+        public void apply(EditorScene editorScene) {
+            editorScene.exportStartTicks = this.start;
+            editorScene.exportEndTicks = this.end;
+        }
+
+        public static class TypeAdapter implements JsonSerializer<SetExportRange>, JsonDeserializer<SetExportRange> {
+            @Override
+            public SetExportRange deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
+                JsonObject jsonObject = json.getAsJsonObject();
+                return new SetExportRange(jsonObject.get("start").getAsInt(), jsonObject.get("end").getAsInt());
+            }
+
+            @Override
+            public JsonElement serialize(SetExportRange src, Type typeOfSrc, JsonSerializationContext context) {
+                JsonObject jsonObject = new JsonObject();
+                jsonObject.addProperty("action_type", "set_export_range");
+                jsonObject.addProperty("start", src.start);
+                jsonObject.addProperty("end", src.end);
+                return jsonObject;
+            }
+        }
+    }
+
     class TypeAdapter implements JsonSerializer<EditorSceneHistoryAction>, JsonDeserializer<EditorSceneHistoryAction> {
         @Override
         public EditorSceneHistoryAction deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
@@ -229,6 +322,9 @@ public interface EditorSceneHistoryAction {
                 case "remove_track" -> context.deserialize(json, RemoveTrack.class);
                 case "edit_build" -> context.deserialize(json, EditBuild.class);
                 case "set_recording_cuts" -> context.deserialize(json, SetRecordingCuts.class);
+                case "set_track_look" -> context.deserialize(json, SetTrackLook.class);
+                case "move_track" -> context.deserialize(json, MoveTrack.class);
+                case "set_export_range" -> context.deserialize(json, SetExportRange.class);
                 default -> throw new IllegalStateException("Unknown action type: " + type);
             };
         }
@@ -255,6 +351,9 @@ public interface EditorSceneHistoryAction {
                 }
                 case EditBuild editBuild -> jsonObject = (JsonObject) context.serialize(editBuild);
                 case SetRecordingCuts setRecordingCuts -> jsonObject = (JsonObject) context.serialize(setRecordingCuts);
+                case SetTrackLook setTrackLook -> jsonObject = (JsonObject) context.serialize(setTrackLook);
+                case MoveTrack moveTrack -> jsonObject = (JsonObject) context.serialize(moveTrack);
+                case SetExportRange setExportRange -> jsonObject = (JsonObject) context.serialize(setExportRange);
                 default -> throw new IllegalStateException("Unknown action type: " + src.getClass());
             }
             return jsonObject;

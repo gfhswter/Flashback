@@ -51,6 +51,9 @@ public class FlashbackGson {
             .registerTypeAdapter(EditorSceneHistoryAction.RemoveKeyframe.class, new EditorSceneHistoryAction.RemoveKeyframe.TypeAdapter())
             .registerTypeAdapter(EditorSceneHistoryAction.EditBuild.class, new EditorSceneHistoryAction.EditBuild.TypeAdapter())
             .registerTypeAdapter(EditorSceneHistoryAction.SetRecordingCuts.class, new EditorSceneHistoryAction.SetRecordingCuts.TypeAdapter())
+            .registerTypeAdapter(EditorSceneHistoryAction.SetTrackLook.class, new EditorSceneHistoryAction.SetTrackLook.TypeAdapter())
+            .registerTypeAdapter(EditorSceneHistoryAction.MoveTrack.class, new EditorSceneHistoryAction.MoveTrack.TypeAdapter())
+            .registerTypeAdapter(EditorSceneHistoryAction.SetExportRange.class, new EditorSceneHistoryAction.SetExportRange.TypeAdapter())
             .registerTypeAdapter(EditorSceneHistoryAction.AddTrack.class, new EditorSceneHistoryAction.AddTrack.TypeAdapter())
             .registerTypeAdapter(EditorSceneHistoryAction.RemoveTrack.class, new EditorSceneHistoryAction.RemoveTrack.TypeAdapter())
             .registerTypeAdapter(EditorSceneHistoryAction.class, new EditorSceneHistoryAction.TypeAdapter());

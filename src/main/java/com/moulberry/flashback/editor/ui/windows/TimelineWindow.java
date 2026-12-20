@@ -273,6 +273,7 @@ public class TimelineWindow {
         runPendingCutAction(replayServer);
         renderCutConfirm(replayServer);
         updatePieceDrag(replayServer);
+        recordLooseChanges();
 
         if (editingKeyframeTrack >= 0 && editingKeyframeTick >= 0) {
             for (SelectedKeyframes selectedKeyframes : selectedKeyframesList) {
@@ -2984,6 +2985,110 @@ public class TimelineWindow {
     }
 
     /** One change with its undo step: the cuts as they were before go into the history of the editor. */
+    // The small changes that are made in many places and have no step of their own: a track's name, colour, the eye,
+    // the order of the tracks and the rendered range. What the scene looked like is remembered, and when it has changed
+    // and the mouse is let go, the difference becomes one step for Ctrl+Z.
+    private static EditorScene looseScene = null;
+    private static int looseRevision = -1;
+    private static List<KeyframeTrack> looseTracks = List.of();
+    private static List<EditorSceneHistoryAction.SetTrackLook> looseLooks = List.of();
+    private static int looseExportStart = -1;
+    private static int looseExportEnd = -1;
+
+    private static void rememberLooseState() {
+        looseScene = editorScene;
+        looseRevision = editorScene.historyRevision();
+        looseTracks = new ArrayList<>(editorScene.keyframeTracks);
+        List<EditorSceneHistoryAction.SetTrackLook> looks = new ArrayList<>();
+        for (KeyframeTrack track : looseTracks) {
+            looks.add(new EditorSceneHistoryAction.SetTrackLook(0, track.enabled, track.customName, track.customColour));
+        }
+        looseLooks = looks;
+        looseExportStart = editorScene.exportStartTicks;
+        looseExportEnd = editorScene.exportEndTicks;
+    }
+
+    private static void recordLooseChanges() {
+        if (editorScene == null) {
+            looseScene = null;
+            return;
+        }
+        // Another scene, or a step that was added, undone or redone: that is the new state to compare with
+        if (looseScene != editorScene || looseRevision != editorScene.historyRevision()
+                || looseTracks.size() != editorScene.keyframeTracks.size()) {
+            if (looseScene == editorScene && !looseTracks.equals(editorScene.keyframeTracks)) {
+                // Undo or redo put the tracks in other places: what was selected was selected by place
+                selectedKeyframesList.clear();
+                editingKeyframeTrack = -1;
+                editingKeyframeTick = -1;
+            }
+            rememberLooseState();
+            return;
+        }
+        if (ImGui.isAnyMouseDown()) {
+            return;
+        }
+
+        List<KeyframeTrack> now = editorScene.keyframeTracks;
+        List<EditorSceneHistoryAction> undo = new ArrayList<>();
+        List<EditorSceneHistoryAction> redo = new ArrayList<>();
+        String name = null;
+
+        // The order: the same moves that turn the old list into the new one, and backwards for undo
+        List<KeyframeTrack> order = new ArrayList<>(looseTracks);
+        List<EditorSceneHistoryAction> movesBack = new ArrayList<>();
+        for (int i = 0; i < now.size(); i++) {
+            int from = -1;
+            for (int j = i; j < order.size(); j++) {
+                if (order.get(j) == now.get(i)) {
+                    from = j;
+                    break;
+                }
+            }
+            if (from < 0) {
+                // Not the same tracks any more: nothing to compare
+                rememberLooseState();
+                return;
+            }
+            if (from != i) {
+                order.add(i, order.remove(from));
+                redo.add(new EditorSceneHistoryAction.MoveTrack(from, i));
+                movesBack.addFirst(new EditorSceneHistoryAction.MoveTrack(i, from));
+                name = "flashback.history.track_order";
+            }
+        }
+
+        for (int i = 0; i < now.size(); i++) {
+            KeyframeTrack track = now.get(i);
+            EditorSceneHistoryAction.SetTrackLook was = looseLooks.get(looseTracks.indexOf(track));
+            boolean sameName = java.util.Objects.equals(was.customName(), track.customName);
+            if (was.enabled() != track.enabled || !sameName || was.customColour() != track.customColour) {
+                undo.add(new EditorSceneHistoryAction.SetTrackLook(i, was.enabled(), was.customName(), was.customColour()));
+                redo.add(new EditorSceneHistoryAction.SetTrackLook(i, track.enabled, track.customName, track.customColour));
+                if (name == null) {
+                    name = !sameName ? "flashback.history.track_name" : was.enabled() != track.enabled
+                        ? "flashback.history.track_enabled" : "flashback.history.track_colour";
+                }
+            }
+        }
+        undo.addAll(movesBack);
+
+        if (looseExportStart != editorScene.exportStartTicks || looseExportEnd != editorScene.exportEndTicks) {
+            undo.add(new EditorSceneHistoryAction.SetExportRange(looseExportStart, looseExportEnd));
+            redo.add(new EditorSceneHistoryAction.SetExportRange(editorScene.exportStartTicks, editorScene.exportEndTicks));
+            if (name == null) {
+                name = "flashback.history.export_range";
+            }
+        }
+
+        if (name != null) {
+            upgradeToSceneWrite();
+            editorScene.pushApplied(new EditorSceneHistoryEntry(undo, redo, I18n.get(name)));
+            editorState.markDirty();
+            rememberLooseState();
+        }
+    }
+
     private static void cutWithHistory(ReplayServer replayServer, java.util.function.Supplier<com.moulberry.flashback.project.ProjectTrim.Result> change,
             String done, String nothing, String name) {
         List<com.moulberry.flashback.project.RecordingCuts> before = replayServer.getRecordingCuts();

@@ -8,10 +8,31 @@ public class EditorSceneHistory {
 
     private final List<EditorSceneHistoryEntry> entries = new ArrayList<>();
     private int position = 0;
+    /** Goes up with every step that is added, undone or redone, so that others can see the history moved. */
+    private transient int revision = 0;
+
+    public int revision() {
+        return this.revision;
+    }
 
     public void clear() {
         this.entries.clear();
         this.position = 0;
+        this.revision += 1;
+    }
+
+    /** Adds a step for a change that was already made, so its redo is not run now. */
+    public void pushApplied(EditorSceneHistoryEntry entry) {
+        while (this.entries.size() > this.position) {
+            this.entries.removeLast();
+        }
+        while (this.entries.size() >= 256) {
+            this.entries.removeFirst();
+            this.position -= 1;
+        }
+        this.entries.add(entry);
+        this.position += 1;
+        this.revision += 1;
     }
 
     public void push(EditorScene editorScene, EditorSceneHistoryEntry entry) {
@@ -29,6 +50,7 @@ public class EditorSceneHistory {
 
         this.entries.add(entry);
         this.position += 1;
+        this.revision += 1;
     }
 
     public void undo(EditorScene editorScene, Consumer<String> descriptionConsumer) {
@@ -37,6 +59,7 @@ public class EditorSceneHistory {
         }
 
         this.position -= 1;
+        this.revision += 1;
         EditorSceneHistoryEntry entry = this.entries.get(this.position);
         for (EditorSceneHistoryAction undo : entry.undo()) {
             undo.apply(editorScene);
@@ -56,6 +79,7 @@ public class EditorSceneHistory {
         descriptionConsumer.accept("Redo '" + entry.description() + "'");
 
         this.position += 1;
+        this.revision += 1;
     }
 
 }
