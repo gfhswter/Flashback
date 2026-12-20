@@ -4,6 +4,7 @@ import com.moulberry.flashback.Flashback;
 import com.moulberry.flashback.FlashbackSystemToasts;
 import com.moulberry.flashback.RegistryMetaHelper;
 import com.moulberry.flashback.configuration.FlashbackConfigV1;
+import com.moulberry.flashback.convert.ReplayConversion;
 import com.moulberry.flashback.project.ItemTags;
 import com.moulberry.flashback.project.ProjectEdits;
 import com.moulberry.flashback.project.ReplayProject;
@@ -51,6 +52,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /**
  * The start of Flashback: projects and recordings as cards, with search, tags and groups that hold both.
@@ -123,6 +125,11 @@ public class ProjectHubScreen extends Screen {
     private boolean loadFailed = false;
     private int loadGeneration = 0;
     private boolean needsReload = true;
+    /** The recordings by their id, to find the copy that was made of one from an older version. */
+    private Map<UUID, HubEntry> recordingsById = Map.of();
+    /** Runs once, when the list has been read again (after copies of recordings were made). */
+    @Nullable
+    private Runnable afterLoad;
     private HubThumbnails thumbnails = new HubThumbnails();
 
     private EditBox searchBox;
@@ -372,7 +379,8 @@ public class ProjectHubScreen extends Screen {
     /** The open button says what it opens; its width fits either so the other buttons never jump. */
     private int buttonWidth(HubButton button) {
         if (button == this.openButton) {
-            return Math.max(this.font.width(I18n.get("flashback.project_hub.open")), this.font.width(I18n.get("flashback.project_hub.open_project"))) + 26;
+            int widest = Math.max(this.font.width(I18n.get("flashback.project_hub.open")), this.font.width(I18n.get("flashback.project_hub.open_project")));
+            return Math.max(widest, this.font.width(I18n.get("flashback.project_hub.convert", ReplayConversion.currentTarget().versionName()))) + 26;
         }
         return this.font.width(button.getMessage()) + 14;
     }
@@ -515,10 +523,24 @@ public class ProjectHubScreen extends Screen {
             } else {
                 this.recordings = loaded.recordings();
                 this.projects = loaded.projects();
+                Map<UUID, HubEntry> byId = new HashMap<>();
+                for (HubEntry entry : this.recordings) {
+                    if (entry.summary != null) byId.putIfAbsent(entry.summary.getReplayMetadata().replayIdentifier, entry);
+                }
+                this.recordingsById = byId;
                 this.indexProjects();
                 this.buildInside();
                 this.applyTags();
                 this.selectPending();
+                Runnable then = this.afterLoad;
+                this.afterLoad = null;
+                if (then != null) {
+                    then.run();
+                    if (generation != this.loadGeneration) {
+                        // It changed something and the list is being read once more
+                        return;
+                    }
+                }
             }
             this.rebuildVisible();
             this.placeWidgets();
@@ -644,10 +666,113 @@ public class ProjectHubScreen extends Screen {
      * {@code everything}: a search looks through all of them.
      */
     private List<HubEntry> shownRecordings(boolean everything) {
-        if (everything || showAssigned || this.projectsOf.isEmpty()) {
-            return this.recordings;
+        boolean all = everything || showAssigned || this.projectsOf.isEmpty();
+        // A recording from an older version steps aside once its copy for this version exists
+        return this.recordings.stream()
+            .filter(entry -> this.copyOf(entry) == null && (all || this.projectsOf(entry).isEmpty())).toList();
+    }
+
+    // ---- Recordings from older versions of the game ----
+
+    /** The copy for this version that was made of a recording from an older one, or null. */
+    @Nullable
+    private HubEntry copyOf(HubEntry entry) {
+        if (!entry.isConvertible()) {
+            return null;
         }
-        return this.recordings.stream().filter(entry -> this.projectsOf(entry).isEmpty()).toList();
+        HubEntry copy = this.recordingsById.get(ReplayConversion.copyId(entry.summary.getReplayMetadata().replayIdentifier));
+        return copy != null && copy.summary != null && copy.summary.canOpen() ? copy : null;
+    }
+
+    @Nullable
+    private HubEntry recordingAt(Path path) {
+        Path wanted = normal(path);
+        for (HubEntry entry : this.recordings) {
+            if (entry.summary != null && normal(entry.summary.getPath()).equals(wanted)) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
+    /** The recordings that have to be copied for this version before they can be used. */
+    private List<Path> needingCopy(List<HubEntry> entries) {
+        List<Path> paths = new ArrayList<>();
+        for (HubEntry entry : entries) {
+            if (entry.isConvertible() && this.copyOf(entry) == null) {
+                paths.add(entry.summary.getPath());
+            }
+        }
+        return paths;
+    }
+
+    /** The same recordings in the same order, with a copy for this version in place of each older one. */
+    private List<HubEntry> usable(List<HubEntry> entries) {
+        List<HubEntry> result = new ArrayList<>();
+        for (HubEntry entry : entries) {
+            HubEntry copy = this.copyOf(entry);
+            if (copy != null) {
+                result.add(copy);
+            } else if (entry.summary != null && !entry.isConvertible()) {
+                result.add(entry);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Makes the copies, reads the list again and then runs {@code then} with what {@code entries} have become:
+     * every older recording replaced by its copy. One that could not be copied is left out.
+     */
+    private void convertThen(List<HubEntry> entries, Consumer<List<HubEntry>> then) {
+        List<Path> wanted = entries.stream().filter(entry -> entry.summary != null).map(entry -> entry.summary.getPath()).toList();
+        this.minecraft.gui.setScreen(new ConvertReplayScreen(this, this.needingCopy(entries), copies -> {
+            this.inheritGroupsAndTags(copies);
+            this.afterLoad = () -> {
+                List<HubEntry> current = new ArrayList<>();
+                for (Path path : wanted) {
+                    HubEntry entry = this.recordingAt(copies.getOrDefault(path, path));
+                    if (entry != null) current.add(entry);
+                }
+                then.accept(this.usable(current));
+            };
+        }));
+    }
+
+    /** A copy starts in the group and with the tags of the recording it was made of. */
+    private void inheritGroupsAndTags(Map<Path, Path> copies) {
+        if (copies.isEmpty()) {
+            return;
+        }
+        ReplayGroups groups = ReplayGroups.load();
+        ItemTags tags = ItemTags.load();
+        boolean groupsChanged = false;
+        boolean tagsChanged = false;
+        for (Map.Entry<Path, Path> copy : copies.entrySet()) {
+            String from = ReplayGroups.recordingKey(copy.getKey());
+            String to = ReplayGroups.recordingKey(copy.getValue());
+            if (from == null || to == null) {
+                continue;
+            }
+            String group = groups.groupOf(from);
+            if (group != null && groups.groupOf(to) == null) {
+                groups.assign(to, group);
+                groupsChanged = true;
+            }
+            if (!tags.of(from).isEmpty() && tags.of(to).isEmpty()) {
+                tags.set(to, tags.of(from));
+                tagsChanged = true;
+            }
+        }
+        if (groupsChanged) groups.trySave();
+        if (tagsChanged) tags.trySave();
+    }
+
+    private void selectOnly(HubEntry entry) {
+        this.selectedKey = entry.key;
+        this.anchorKey = entry.key;
+        this.marked.clear();
+        this.marked.add(entry.key);
     }
 
     private List<HubEntry> entriesOfTab(boolean everything) {
@@ -793,6 +918,20 @@ public class ProjectHubScreen extends Screen {
 
     /** Recordings dropped on a project go to its end. All of them or none: one that doesn't fit stops the rest. */
     private void addToProject(HubEntry target, List<HubEntry> dropped) {
+        if (!this.needingCopy(dropped).isEmpty()) {
+            // Recordings from older versions of the game are copied for this version first
+            String targetKey = target.key;
+            this.convertThen(dropped, ready -> {
+                for (HubEntry entry : this.projects) {
+                    if (entry.key.equals(targetKey) && !ready.isEmpty()) {
+                        this.addToProject(entry, ready);
+                        return;
+                    }
+                }
+            });
+            return;
+        }
+        dropped = this.usable(dropped);
         ReplayProject project = target.project.project();
         Set<Path> have = new HashSet<>();
         ReplaySummary reference = null;
@@ -1084,7 +1223,9 @@ public class ProjectHubScreen extends Screen {
             return;
         }
         boolean project = entry != null && entry.project != null && !many;
-        this.openButton.setMessage(Component.translatable(project ? "flashback.project_hub.open_project" : "flashback.project_hub.open"));
+        boolean convert = entry != null && entry.isConvertible() && !many;
+        this.openButton.setMessage(convert ? Component.translatable("flashback.project_hub.convert", ReplayConversion.currentTarget().versionName())
+            : Component.translatable(project ? "flashback.project_hub.open_project" : "flashback.project_hub.open"));
         this.openButton.active = entry != null && entry.canRunPrimary() && !many;
         this.editButton.active = entry != null && entry.folder == null && !many;
         this.deleteButton.active = !this.groupable(selection).isEmpty();
@@ -1102,7 +1243,15 @@ public class ProjectHubScreen extends Screen {
         if (entry == null || !entry.canRunPrimary() || this.manySelected()) {
             return;
         }
-        if (entry.summary != null) {
+        if (entry.isConvertible()) {
+            // Not opened but copied for this version; the copy takes its place in the list
+            this.convertThen(List.of(entry), ready -> {
+                if (!ready.isEmpty()) {
+                    this.selectOnly(ready.getFirst());
+                    this.toast(Component.translatable("flashback.convert_replay.done"), Component.literal(ready.getFirst().title));
+                }
+            });
+        } else if (entry.summary != null) {
             HubActions.open(this, entry.summary.getPath(), this.currentNamespaces,
                 entry.summary.hasNamespaceMismatch() ? entry.summary.getReplayMetadata().namespacesForRegistries : null);
         } else if (entry.folder != null) {
@@ -1124,8 +1273,14 @@ public class ProjectHubScreen extends Screen {
 
     /** With recordings selected, the new project starts with them. */
     private void newProject() {
-        List<ReplaySummary> selection = this.selectedEntries().stream().map(entry -> entry.summary)
-            .filter(summary -> summary != null && summary.canOpen()).toList();
+        List<HubEntry> chosen = this.selectedEntries().stream().filter(entry -> entry.summary != null).toList();
+        if (!this.needingCopy(chosen).isEmpty()) {
+            this.convertThen(chosen, ready -> this.minecraft.gui.setScreen(ProjectEditScreen.create(this,
+                ready.stream().map(entry -> entry.summary).filter(ReplaySummary::canOpen).toList())));
+            return;
+        }
+        List<ReplaySummary> selection = this.usable(chosen).stream().map(entry -> entry.summary)
+            .filter(ReplaySummary::canOpen).toList();
         this.minecraft.gui.setScreen(ProjectEditScreen.create(this, selection));
     }
 
@@ -1772,6 +1927,9 @@ public class ProjectHubScreen extends Screen {
             status = I18n.get(entry.missing ? "flashback.project_hub.badge.missing"
                 : entry.project != null ? "flashback.project_hub.badge.broken" : "flashback.project_hub.badge.incompatible");
             statusColour = HubStyle.ERROR;
+        } else if (entry.isConvertible()) {
+            status = entry.versionLabel();
+            statusColour = HubStyle.WARNING;
         } else if (entry.project != null) {
             status = I18n.get(entry.project.isEmpty() ? "flashback.project_hub.badge.empty" : "flashback.project_hub.badge.project");
             if (entry.project.isEmpty()) statusColour = HubStyle.MUTED;

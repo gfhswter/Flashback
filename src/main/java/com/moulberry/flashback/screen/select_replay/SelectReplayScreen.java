@@ -114,10 +114,17 @@ public class SelectReplayScreen extends Screen {
             this.editButton.active = false;
             this.deleteButton.active = false;
         } else {
-            this.selectButton.active = replaySummary.canOpen();
+            this.selectButton.active = replaySummary.canOpen() || replaySummary.isConvertible();
+            this.selectButton.setMessage(replaySummary.canOpen() || !replaySummary.isConvertible()
+                ? Component.translatable("flashback.select_replay.open")
+                : Component.translatable("flashback.convert_replay.convert"));
             this.editButton.active = true;
             this.deleteButton.active = true;
         }
+    }
+
+    public Screen lastScreen() {
+        return this.lastScreen;
     }
 
     @Override

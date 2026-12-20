@@ -771,6 +771,12 @@ public class ReplayServer extends IntegratedServer {
             return;
         }
 
+        if (packet instanceof net.minecraft.network.protocol.BundleDelimiterPacket) {
+            // Only in recordings converted from an older version of the game: the converter marks packets that
+            // belong together. A replay handles a whole tick at once, so the marks mean nothing here.
+            return;
+        }
+
         packet.handle(this.gamePacketHandler);
     }
 

@@ -270,6 +270,9 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         }
 
         config = FlashbackConfigV1.tryLoadFromFolder(configFolder);
+        // ViaVersion (the converter of older recordings) runs threads that are not daemons: left alone they keep the game's process alive after it closed
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(
+            client -> com.moulberry.flashback.convert.ViaVersionSetup.shutdown());
         configElements = LatticeElements.fromAnnotations(FlashbackTextComponents.FLASHBACK_OPTIONS, config);
 
         if (config.exporting.useSystemFFmpeg) {
@@ -1207,6 +1210,15 @@ public class Flashback implements ModInitializer, ClientModInitializer {
             if (pathStr != null) {
                 Path path = Path.of(pathStr);
                 Minecraft.getInstance().submit(() -> {
+                    // A replay from an older Minecraft version is converted into a copy first
+                    var version = com.moulberry.flashback.convert.ReplayConversion.readVersion(path);
+                    if (version != null && version.needsConversion()) {
+                        net.minecraft.client.gui.screens.Screen current = Minecraft.getInstance().gui.screen();
+                        net.minecraft.client.gui.screens.Screen back = current instanceof com.moulberry.flashback.screen.select_replay.SelectReplayScreen select ? select.lastScreen() : current;
+                        com.moulberry.flashback.screen.project_hub.ConvertReplayScreen.confirm(current, path, version.name(),
+                            output -> new com.moulberry.flashback.screen.select_replay.SelectReplayScreen(back, output.getParent()));
+                        return;
+                    }
                     Flashback.openReplayWorld(path);
                 });
             }

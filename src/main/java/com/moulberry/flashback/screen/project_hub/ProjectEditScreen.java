@@ -5,6 +5,7 @@ import com.moulberry.flashback.FlashbackSystemToasts;
 import com.moulberry.flashback.RegistryMetaHelper;
 import com.moulberry.flashback.project.ProjectEditorState;
 import com.moulberry.flashback.project.ProjectTimeline;
+import com.moulberry.flashback.convert.ReplayConversion;
 import com.moulberry.flashback.project.ItemTags;
 import com.moulberry.flashback.project.ReplayProject;
 import com.moulberry.flashback.screen.ReplaySummary;
@@ -32,11 +33,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -65,9 +69,13 @@ public class ProjectEditScreen extends Screen {
 
     private final List<Item> items = new ArrayList<>();
     private List<HubEntry> recordings = List.of();
+    private Map<UUID, HubEntry> recordingsById = Map.of();
     private List<HubEntry> found = List.of();
     private boolean loading = true;
     private boolean started = false;
+    /** The copy of a recording from an older version that was just made, to add once the list has been read again. */
+    @Nullable
+    private Path addWhenListed;
 
     private EditBox nameBox;
     private EditBox searchBox;
@@ -215,6 +223,9 @@ public class ProjectEditScreen extends Screen {
     public void added() {
         this.thumbnails.close();
         this.thumbnails = new HubThumbnails();
+        if (this.addWhenListed != null) {
+            this.listAgain();
+        }
     }
 
     @Override
@@ -234,7 +245,85 @@ public class ProjectEditScreen extends Screen {
         }
         LinkedHashMap<String, LinkedHashSet<String>> namespaces = this.currentNamespaces;
         record Loaded(List<HubEntry> recordings, List<ReplaySummary> inProject) {}
-        CompletableFuture.supplyAsync(() -> {
+        this.listRecordings().thenApplyAsync(entries ->
+            new Loaded(entries, findRecordings(this.project, entries.stream().map(entry -> entry.summary).toList(), namespaces)),
+            Util.backgroundExecutor()).whenCompleteAsync((loaded, error) -> {
+            this.loading = false;
+            if (error != null) {
+                Flashback.LOGGER.error("Failed to read the recordings", error);
+                // Saving must never drop recordings only because they could not be read
+                for (int i = 0; i < this.project.recordings.size(); i++) {
+                    this.items.add(i, new Item(this.project.recordings.get(i), null, i));
+                }
+            } else {
+                this.setRecordings(loaded.recordings());
+                List<Item> saved = new ArrayList<>();
+                for (int i = 0; i < this.project.recordings.size(); i++) {
+                    ReplaySummary summary = loaded.inProject().get(i);
+                    ReplayProject.Recording recording = this.project.recordings.get(i);
+                    saved.add(new Item(summary == null ? recording
+                        : ReplayProject.Recording.of(summary.getPath(), summary.getReplayMetadata()), summary, i));
+                }
+                this.items.addAll(0, saved);
+            }
+            if (this.saveButton != null) {
+                this.updateFound();
+                this.updateButtons();
+            }
+        }, this.minecraft);
+    }
+
+    private void setRecordings(List<HubEntry> entries) {
+        this.recordings = entries;
+        // Found by their tags too
+        ItemTags tags = ItemTags.load();
+        Map<UUID, HubEntry> byId = new HashMap<>();
+        for (HubEntry entry : entries) {
+            entry.tags = tags.of(entry.groupKey());
+            byId.putIfAbsent(entry.summary.getReplayMetadata().replayIdentifier, entry);
+        }
+        this.recordingsById = byId;
+    }
+
+    /** After a copy of an older recording was made: reads the list again and puts the copy into the project. */
+    private void listAgain() {
+        this.listRecordings().whenCompleteAsync((entries, error) -> {
+            Path wanted = this.addWhenListed;
+            this.addWhenListed = null;
+            if (error != null) {
+                Flashback.LOGGER.error("Failed to read the recordings", error);
+                return;
+            }
+            this.setRecordings(entries);
+            if (wanted != null) {
+                Path normal = wanted.toAbsolutePath().normalize();
+                for (HubEntry entry : entries) {
+                    if (entry.summary.getPath().toAbsolutePath().normalize().equals(normal) && this.indexInProject(entry.summary) < 0) {
+                        this.toggle(entry.summary);
+                        break;
+                    }
+                }
+            }
+            if (this.saveButton != null) {
+                this.updateFound();
+                this.updateButtons();
+            }
+        }, this.minecraft);
+    }
+
+    /** The copy for this version that was made of a recording from an older one, or null. */
+    @Nullable
+    private HubEntry copyOf(ReplaySummary summary) {
+        if (!summary.isConvertible()) {
+            return null;
+        }
+        HubEntry copy = this.recordingsById.get(ReplayConversion.copyId(summary.getReplayMetadata().replayIdentifier));
+        return copy != null && copy.summary.canOpen() ? copy : null;
+    }
+
+    private CompletableFuture<List<HubEntry>> listRecordings() {
+        LinkedHashMap<String, LinkedHashSet<String>> namespaces = this.currentNamespaces;
+        return CompletableFuture.supplyAsync(() -> {
             List<CompletableFuture<List<PendingSelectionEntry>>> lists = new ArrayList<>();
             Path folder = Flashback.getReplayFolder();
             lists.add(ReplaySelectionList.loadReplays(folder, namespaces));
@@ -262,39 +351,14 @@ public class ProjectEditScreen extends Screen {
                 HubEntry entry = HubEntry.of(pending);
                 if (entry != null && entry.summary != null) entries.add(entry);
             }
-            return new Loaded(entries, findRecordings(this.project, entries.stream().map(entry -> entry.summary).toList(), namespaces));
-        }, Util.backgroundExecutor()).whenCompleteAsync((loaded, error) -> {
-            this.loading = false;
-            if (error != null) {
-                Flashback.LOGGER.error("Failed to read the recordings", error);
-                // Saving must never drop recordings only because they could not be read
-                for (int i = 0; i < this.project.recordings.size(); i++) {
-                    this.items.add(i, new Item(this.project.recordings.get(i), null, i));
-                }
-            } else {
-                this.recordings = loaded.recordings();
-                // Found by their tags too
-                ItemTags tags = ItemTags.load();
-                for (HubEntry entry : this.recordings) entry.tags = tags.of(entry.groupKey());
-                List<Item> saved = new ArrayList<>();
-                for (int i = 0; i < this.project.recordings.size(); i++) {
-                    ReplaySummary summary = loaded.inProject().get(i);
-                    ReplayProject.Recording recording = this.project.recordings.get(i);
-                    saved.add(new Item(summary == null ? recording
-                        : ReplayProject.Recording.of(summary.getPath(), summary.getReplayMetadata()), summary, i));
-                }
-                this.items.addAll(0, saved);
-            }
-            if (this.saveButton != null) {
-                this.updateFound();
-                this.updateButtons();
-            }
-        }, this.minecraft);
+            return entries;
+        }, Util.backgroundExecutor());
     }
 
     private void updateFound() {
         HubQuery query = HubQuery.parse(this.searchBox.getValue());
-        this.found = this.recordings.stream().filter(entry -> entry.matches(query)).toList();
+        // A recording from an older version steps aside once its copy for this version exists
+        this.found = this.recordings.stream().filter(entry -> entry.matches(query) && this.copyOf(entry.summary) == null).toList();
         this.clampScroll();
     }
 
@@ -320,6 +384,10 @@ public class ProjectEditScreen extends Screen {
     /** Why this recording can't be added, or null when it can. */
     @Nullable
     private Component refusal(ReplaySummary summary) {
+        if (summary.isConvertible()) {
+            // Copied for this version when it is added
+            return null;
+        }
         if (!summary.canOpen()) {
             return summary.getHoverInfo();
         }
@@ -334,6 +402,12 @@ public class ProjectEditScreen extends Screen {
     }
 
     private void toggle(ReplaySummary summary) {
+        if (summary.isConvertible()) {
+            Path original = summary.getPath();
+            this.minecraft.gui.setScreen(new ConvertReplayScreen(this, List.of(original),
+                copies -> this.addWhenListed = copies.get(original)));
+            return;
+        }
         int index = this.indexInProject(summary);
         if (index >= 0) {
             this.items.remove(index);
@@ -631,8 +705,12 @@ public class ProjectEditScreen extends Screen {
             int textX = thumbX + thumbWidth + 5;
             int textWidth = x + this.columnWidth - 8 - textX;
             String detail = (entry.duration == null ? "" : entry.duration + "  ·  ") + entry.detail;
+            if (entry.isConvertible()) {
+                detail = I18n.get("flashback.project.edit.other_version", entry.versionLabel()) + "  ·  " + detail;
+            }
             graphics.text(this.font, HubStyle.fit(this.font, entry.title, textWidth), textX, y + 3, refusal != null ? HubStyle.FAINT : HubStyle.TEXT, false);
-            graphics.text(this.font, HubStyle.fit(this.font, detail, textWidth), textX, y + 13, refusal != null ? HubStyle.FAINT : HubStyle.MUTED, false);
+            graphics.text(this.font, HubStyle.fit(this.font, detail, textWidth), textX, y + 13,
+                refusal != null ? HubStyle.FAINT : entry.isConvertible() ? HubStyle.WARNING : HubStyle.MUTED, false);
 
             if (i == hovered && refusal != null) {
                 graphics.setTooltipForNextFrame(this.font, this.font.split(refusal, 240), mouseX, mouseY);

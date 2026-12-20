@@ -49,8 +49,32 @@ repositories {
             includeGroup("com.github.bawnorton.mixinsquared")
         }
     }
+    maven {
+        url = "https://repo.viaversion.com"
+        content {
+            includeGroup("com.viaversion")
+        }
+    }
     mavenLocal()
 }
+
+configurations {
+    viaversionJar
+}
+
+// ViaVersion as a library: without fabric.mod.json (it requires ViaFabric) and the server plugin platforms
+def stripViaVersion = tasks.register("stripViaVersion", Zip) {
+    from({ zipTree(configurations.viaversionJar.singleFile) }) {
+        exclude "fabric.mod.json", "plugin.yml", "bungee.yml", "velocity-plugin.json", "META-INF/sponge_plugins.json"
+        exclude "com/viaversion/viaversion/bukkit/**", "com/viaversion/viaversion/velocity/**"
+    }
+    archiveFileName = "viaversion-library.jar"
+    destinationDirectory = layout.buildDirectory.dir("viaversion")
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+// The same jar, already stripped. When it lies here the build uses it and fetches nothing.
+def viaversionLocal = rootProject.file("deps/viaversion-library-5.12.2.jar")
 
 loom {
     accessWidenerPath = file("src/main/resources/flashback.accesswidener")
@@ -78,6 +102,15 @@ dependencies {
 
     // Apache stuff
     include(implementation("org.apache.commons:commons-math3:3.6.1"))
+
+    // ViaVersion: converts replays recorded on older Minecraft versions (1.21.1 and later) to this one.
+    // Its jar declares a Fabric mod that needs ViaFabric, so it is used as a plain library without that file.
+    if (viaversionLocal.exists()) {
+        shadow(implementation(files(viaversionLocal)))
+    } else {
+        viaversionJar("com.viaversion:viaversion:5.12.2") { transitive = false }
+        shadow(implementation(files(stripViaVersion.map { it.archiveFile }).builtBy(stripViaVersion)))
+    }
 
     // Mod compatibility
     compileOnly("maven.modrinth:distanthorizons:Mt9bDAs6")

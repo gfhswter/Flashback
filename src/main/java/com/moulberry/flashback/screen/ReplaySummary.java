@@ -3,6 +3,7 @@
  */
 package com.moulberry.flashback.screen;
 
+import com.moulberry.flashback.convert.ReplayConversion;
 import com.moulberry.flashback.record.FlashbackMeta;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.SharedConstants;
@@ -29,6 +30,7 @@ public class ReplaySummary implements Comparable<ReplaySummary> {
     private boolean canOpen = true;
     private boolean hasWarning = false;
     private boolean hasNamespaceMismatch = false;
+    private boolean convertible = false;
 
     public ReplaySummary(Path path, FlashbackMeta metadata, LinkedHashMap<String, LinkedHashSet<String>> currentNamespacesForRegistries, String replayId, long lastModified, long filesize, @Nullable byte[] iconBytes) {
         this.path = path;
@@ -44,8 +46,13 @@ public class ReplaySummary implements Comparable<ReplaySummary> {
         }
         if (metadata.protocolVersion != 0 && metadata.protocolVersion != SharedConstants.getProtocolVersion()) {
             this.canOpen = false;
+            this.convertible = ReplayConversion.canConvert(metadata.protocolVersion);
 
-            if (metadata.versionString != null && !metadata.versionString.equals(versionString)) {
+            if (this.convertible) {
+                this.hoverInfo = Component.translatable("flashback.convert_replay.hover",
+                    Component.literal(metadata.versionString != null ? metadata.versionString : String.valueOf(metadata.protocolVersion)),
+                    Component.literal(versionString));
+            } else if (metadata.versionString != null && !metadata.versionString.equals(versionString)) {
                 this.hoverInfo = Component.translatable("flashback.incompatible_replay_version",
                     Component.literal(metadata.versionString),
                     Component.literal(versionString));
@@ -155,6 +162,11 @@ public class ReplaySummary implements Comparable<ReplaySummary> {
 
     public boolean canOpen() {
         return this.canOpen;
+    }
+
+    /** Recorded on an older Minecraft version that ViaVersion can bring to this one (as a converted copy). */
+    public boolean isConvertible() {
+        return this.convertible;
     }
 
     @Override

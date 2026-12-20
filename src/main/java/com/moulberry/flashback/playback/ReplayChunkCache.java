@@ -126,6 +126,8 @@ public class ReplayChunkCache {
                     }
                 } catch (Exception e) {
                     Flashback.LOGGER.error("Encountered error while reading level_chunk_cache", e);
+                    // Keep the place, so that the chunks after this one keep their index
+                    packets.add(null);
                 }
             }
         }

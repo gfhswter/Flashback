@@ -170,7 +170,21 @@ final class HubEntry {
     }
 
     boolean canRunPrimary() {
-        return this.folder != null || !this.isUnavailable();
+        return this.folder != null || this.isConvertible() || !this.isUnavailable();
+    }
+
+    /** A recording from an older version of the game: it can't be opened, but a copy for this version can be made. */
+    boolean isConvertible() {
+        return this.summary != null && this.summary.isConvertible();
+    }
+
+    /** The version of the game a recording was made in, as its file says. */
+    String versionLabel() {
+        if (this.summary == null) {
+            return "";
+        }
+        var metadata = this.summary.getReplayMetadata();
+        return metadata.versionString != null ? metadata.versionString : String.valueOf(metadata.protocolVersion);
     }
 
     boolean isUnavailable() {
@@ -182,7 +196,7 @@ final class HubEntry {
 
     /** A project that can't be opened for another reason than being empty. */
     boolean isBroken() {
-        return this.isUnavailable() && !(this.project != null && this.project.isEmpty());
+        return this.isUnavailable() && !this.isConvertible() && !(this.project != null && this.project.isEmpty());
     }
 
     @Nullable

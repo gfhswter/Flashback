@@ -83,7 +83,12 @@ public class ReplayConfigurationPacketHandler implements ClientConfigurationPack
 
         if (this.pendingTags != null && !this.pendingTags.isEmpty()) {
             this.pendingTags.forEach((resourceKey, networkPayload) -> {
-                var registry = this.replayServer.registryAccess().lookupOrThrow(resourceKey);
+                var registry = this.replayServer.registryAccess().lookup(resourceKey).orElse(null);
+                if (registry == null) {
+                    // Tags of a registry this version no longer has, e.g. minecraft:schedule in a converted 1.21.10 replay
+                    Flashback.LOGGER.warn("Ignoring replay tags of unknown registry {}", resourceKey.identifier());
+                    return;
+                }
                 var loadResult = networkPayload.resolve(registry);
                 if (this.pendingRegistryMap != null) {
                     var entry = this.pendingRegistryMap.get(resourceKey);

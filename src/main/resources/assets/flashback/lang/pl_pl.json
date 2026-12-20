@@ -774,5 +774,16 @@
   "flashback.overdub.again.saved": "Podejście „%s” zapisane.",
   "flashback.overdub.again.tooltip": "Nagraj to samo podejście jeszcze raz: od tego samego ticka, tą samą postacią, z tym samym ekwipunkiem; zapisane zostaje na liście podejść",
   "flashback.overdub.again.death": "Jeszcze raz od tego samego momentu",
-  "flashback.overdub.clip.numbered": "Dubel %s"
+  "flashback.overdub.clip.numbered": "Dubel %s",
+  "flashback.convert_replay.hover": "Nagrane w %s\nNie otworzy się wprost. Gra zrobi kopię przeliczoną na %s, a oryginał zostanie bez zmian.",
+  "flashback.convert_replay.question": "Przeliczyć nagranie z %s?",
+  "flashback.convert_replay.explanation": "Kopia dla tej wersji gry zapisze się obok jako „%s”. Oryginalny plik się nie zmienia. Długie nagranie trwa do minuty.",
+  "flashback.convert_replay.convert": "Przelicz",
+  "flashback.convert_replay.converting": "Przeliczanie nagrania na tę wersję gry…",
+  "flashback.convert_replay.count": "(%s z %s)",
+  "flashback.convert_replay.keeps_original": "Powstaje kopia. Oryginalny plik zostaje bez zmian.",
+  "flashback.convert_replay.done": "Nagranie przeliczone",
+  "flashback.convert_replay.failed": "Nie udało się przeliczyć nagrania",
+  "flashback.project_hub.convert": "Przelicz na %s",
+  "flashback.project.edit.other_version": "z %s, przeliczy się przy dodaniu"
 }

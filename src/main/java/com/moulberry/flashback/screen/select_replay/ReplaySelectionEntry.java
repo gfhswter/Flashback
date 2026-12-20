@@ -6,7 +6,9 @@ import com.mojang.logging.LogUtils;
 import com.moulberry.flashback.Flashback;
 import com.moulberry.flashback.RegistryMetaHelper;
 import com.moulberry.flashback.screen.EditReplayScreen;
+import com.moulberry.flashback.convert.ReplayConversion;
 import com.moulberry.flashback.screen.ReplaySummary;
+import com.moulberry.flashback.screen.project_hub.ConvertReplayScreen;
 import it.unimi.dsi.fastutil.booleans.BooleanConsumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.util.Util;
@@ -220,7 +222,9 @@ public abstract class ReplaySelectionEntry extends ObjectSelectionList.Entry<Rep
             Component info = this.summary.getInfo();
 
             int titleColour = 0xFFFFFFFF;
-            if (!this.summary.canOpen()) {
+            if (this.summary.isConvertible()) {
+                titleColour = 0xFFFFAA55;
+            } else if (!this.summary.canOpen()) {
                 titleColour = 0xFFFF5555;
             } else if (this.summary.hasWarning()) {
                 titleColour = 0xFFFFAA55;
@@ -249,7 +253,9 @@ public abstract class ReplaySelectionEntry extends ObjectSelectionList.Entry<Rep
                 }
 
                 Identifier iconOverlay;
-                if (!this.summary.canOpen()) {
+                if (this.summary.isConvertible()) {
+                    iconOverlay = hoveredIcon ? WARNING_HIGHLIGHTED_SPRITE : WARNING_SPRITE;
+                } else if (!this.summary.canOpen()) {
                     iconOverlay = hoveredIcon ? ERROR_HIGHLIGHTED_SPRITE : ERROR_SPRITE;
                 } else if (this.summary.hasWarning()) {
                     iconOverlay = hoveredIcon ? WARNING_HIGHLIGHTED_SPRITE : WARNING_SPRITE;
@@ -262,7 +268,7 @@ public abstract class ReplaySelectionEntry extends ObjectSelectionList.Entry<Rep
 
         @Override
         public boolean mouseClicked(MouseButtonEvent event, boolean doubleClicked) {
-            if (!this.summary.canOpen()) {
+            if (!this.summary.canOpen() && !this.summary.isConvertible()) {
                 return true;
             }
             this.replaySelectionList.setSelected(this);
@@ -278,10 +284,25 @@ public abstract class ReplaySelectionEntry extends ObjectSelectionList.Entry<Rep
         }
 
         public boolean canOpen() {
-            return this.summary.canOpen();
+            return this.summary.canOpen() || this.canConvert();
+        }
+
+        private boolean canConvert() {
+            return this.summary.isConvertible() && !ReplayConversion.isRunning();
+        }
+
+        /** An older replay is not opened but copied into this version first (the original stays as it is). */
+        private void askToConvert() {
+            SelectReplayScreen listScreen = this.replaySelectionList.getScreen();
+            ConvertReplayScreen.confirm(listScreen, this.summary.getPath(), this.summary.getReplayMetadata().versionString,
+                output -> new SelectReplayScreen(listScreen.lastScreen(), output.getParent()));
         }
 
         public void openReplay() {
+            if (!this.summary.canOpen() && this.canConvert()) {
+                this.askToConvert();
+                return;
+            }
             if (this.summary.canOpen()) {
                 if (this.summary.hasNamespaceMismatch()) {
                     Screen previousScreen = this.minecraft.gui.screen();

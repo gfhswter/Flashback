@@ -2,6 +2,7 @@
 
 .gradle/
 build/
+deps/viaversion-library-*.jar
 out/
 classes/
 

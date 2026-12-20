@@ -810,5 +810,16 @@
   "flashback.overdub.again.saved": "Take \"%s\" saved.",
   "flashback.overdub.again.tooltip": "Record the same take again: from the same tick, with the same character and equipment; the saved one stays in the list of attempts",
   "flashback.overdub.again.death": "Again from the same moment",
-  "flashback.overdub.clip.numbered": "Take %s"
+  "flashback.overdub.clip.numbered": "Take %s",
+  "flashback.convert_replay.hover": "Recorded in %s\nIt can't be opened as it is. The game makes a copy converted to %s; the original stays unchanged.",
+  "flashback.convert_replay.question": "Convert the replay from %s?",
+  "flashback.convert_replay.explanation": "A copy for this version of the game will be saved next to it as \"%s\". The original file is not changed. A long replay takes up to a minute.",
+  "flashback.convert_replay.convert": "Convert",
+  "flashback.convert_replay.converting": "Converting the replay to this version of the game…",
+  "flashback.convert_replay.count": "(%s of %s)",
+  "flashback.convert_replay.keeps_original": "A copy is being made. The original file stays unchanged.",
+  "flashback.convert_replay.done": "Replay converted",
+  "flashback.convert_replay.failed": "Could not convert the replay",
+  "flashback.project_hub.convert": "Convert to %s",
+  "flashback.project.edit.other_version": "from %s, converted when added"
 }
