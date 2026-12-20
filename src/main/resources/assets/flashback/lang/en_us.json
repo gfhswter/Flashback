@@ -878,5 +878,8 @@
   "flashback.cut.nothing": "Nothing to do here",
   "flashback.cut.nothing_left": "Nothing would be left of the film. First cut the recording (\"Cut here\") at the start and at the end of the piece you want to delete",
   "flashback.cut.failed": "Could not save the cut",
+  "flashback.cut.more.tooltip": "More: restore everything, show the pieces that are cut out",
+  "flashback.cut.show_cut": "Show the pieces that are cut out on the timeline",
+  "flashback.cut.seam.tooltip": "A piece is cut out here. Click, then \"Restore piece\" to get it back.",
   "flashback.project.edit.trimmed": "%s (trimmed from %s)"
 }

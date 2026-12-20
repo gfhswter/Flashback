@@ -842,5 +842,8 @@
   "flashback.cut.nothing": "Nie ma tu nic do zrobienia",
   "flashback.cut.nothing_left": "Z filmu nic by nie zostało. Najpierw przetnij nagranie („Tnij tutaj”) na początku i na końcu kawałka, który chcesz usunąć",
   "flashback.cut.failed": "Nie udało się zapisać cięcia",
+  "flashback.cut.more.tooltip": "Więcej: przywróć wszystko, pokaż wycięte kawałki",
+  "flashback.cut.show_cut": "Pokazuj wycięte kawałki na osi czasu",
+  "flashback.cut.seam.tooltip": "Tu jest wycięty kawałek. Kliknij, a potem „Przywróć kawałek”, żeby wrócił.",
   "flashback.project.edit.trimmed": "%s (przycięte z %s)"
 }

@@ -282,7 +282,9 @@ public class TimelineWindow {
         int totalTicks = replayServer.getTotalReplayTicks();
 
         timelineWidth = width - middleX;
-        float shownTicks = Math.round((editorState.zoomMax - editorState.zoomMin) * totalTicks);
+        // With the cut pieces hidden the timeline is as long as the film: what is cut out takes no room on it
+        int displayTicks = updateHiddenRanges(replayServer, totalTicks);
+        float shownTicks = Math.round((editorState.zoomMax - editorState.zoomMin) * displayTicks);
 
         int targetMajorSize;
         if (currentReplayTick + (int)shownTicks > 20*60*60) {
@@ -312,12 +314,12 @@ public class TimelineWindow {
         }
 
         int majorSnap = ticksPerMinor * minorsPerMajor;
-        minTicks = (int) Math.round(editorState.zoomMin * totalTicks / majorSnap) * majorSnap;
+        minTicks = (int) Math.round(editorState.zoomMin * displayTicks / majorSnap) * majorSnap;
 
         float minorSeparatorWidth = (timelineWidth / shownTicks) * ticksPerMinor;
         availableTicks = timelineWidth / minorSeparatorWidth * ticksPerMinor;
 
-        double errorTicks = editorState.zoomMin*totalTicks - minTicks;
+        double errorTicks = editorState.zoomMin*displayTicks - minTicks;
         int errorOffset = (int)(-errorTicks/ticksPerMinor*minorSeparatorWidth);
         timelineOffset = middleX + errorOffset;
 
@@ -407,9 +409,9 @@ public class TimelineWindow {
         ReplayMarker hoveredMarker = null;
         int hoveredMarkerTick = currentReplayTick;
         {
-            for (int tick = minTicks-10; tick <= minTicks + availableTicks + 10; tick++) {
+            for (int tick = firstShownTick(); tick <= lastShownTick(); tick++) {
                 Map.Entry<Integer, ReplayMarker> markerEntry = metadata.replayMarkers.ceilingEntry(tick);
-                if (markerEntry == null || markerEntry.getKey() > minTicks + availableTicks + 10) {
+                if (markerEntry == null || markerEntry.getKey() > lastShownTick()) {
                     break;
                 }
 
@@ -817,12 +819,12 @@ public class TimelineWindow {
         if (ImGui.isKeyPressed(GLFW.GLFW_KEY_LEFT, false)) {
             pendingStepBackwardsTicks += ReplayUI.isCtrlOrCmdDown() ? 5 : 1;
         } else if (pendingStepBackwardsTicks > 0 && !ImGui.isKeyDown(GLFW.GLFW_KEY_LEFT)) {
-            replayServer.goToReplayTick(Math.max(0, replayServer.getReplayTick() - pendingStepBackwardsTicks));
+            replayServer.goToReplayTick(outOfHiddenCut(replayServer, Math.max(0, replayServer.getReplayTick() - pendingStepBackwardsTicks), false));
             replayServer.forceApplyKeyframes.set(true);
             pendingStepBackwardsTicks = 0;
         }
         if (ImGui.isKeyPressed(GLFW.GLFW_KEY_RIGHT, false)) {
-            replayServer.goToReplayTick(Math.min(totalTicks, cursorTicks + (ReplayUI.isCtrlOrCmdDown() ? 5 : 1)));
+            replayServer.goToReplayTick(outOfHiddenCut(replayServer, Math.min(totalTicks, cursorTicks + (ReplayUI.isCtrlOrCmdDown() ? 5 : 1)), true));
             replayServer.forceApplyKeyframes.set(true);
         }
         if (ImGui.isKeyPressed(GLFW.GLFW_KEY_UP, false)) {
@@ -1247,6 +1249,10 @@ public class TimelineWindow {
             if (mouseY < contentY) {
                 // The lane with the pieces of the recordings: a click picks the piece the buttons are about
                 int tick = Math.max(0, Math.min(totalTicks, timelineXToReplayTick(mouseX - x)));
+                int seam = hiddenPieceAt(replayServer, mouseX);
+                if (seam >= 0) {
+                    tick = seam;
+                }
                 com.moulberry.flashback.project.ProjectTrim.Piece piece = com.moulberry.flashback.project.ProjectTrim.pieceAt(replayServer, tick);
                 if (piece != null) {
                     boolean same = pieceBefore >= piece.from() && pieceBefore < piece.to();
@@ -1958,7 +1964,7 @@ public class TimelineWindow {
         }
 
         if (pendingStepBackwardsTicks > 0 && !ImGui.isKeyDown(GLFW.GLFW_KEY_LEFT)) {
-            replayServer.goToReplayTick(Math.max(0, replayServer.getReplayTick() - pendingStepBackwardsTicks));
+            replayServer.goToReplayTick(outOfHiddenCut(replayServer, Math.max(0, replayServer.getReplayTick() - pendingStepBackwardsTicks), false));
             replayServer.forceApplyKeyframes.set(true);
             pendingStepBackwardsTicks = 0;
         }
@@ -2084,15 +2090,15 @@ public class TimelineWindow {
                 }
             }
 
-            int minKeyframeTick = minTicks - 10;
+            int minKeyframeTick = firstShownTick();
 
             if (!keyframeTrack.keyframeType.cullKeyframesInTimelineToTheLeft()) {
                 minKeyframeTick = Integer.MIN_VALUE;
             }
 
-            for (int tick = minKeyframeTick; tick <= minTicks + availableTicks + 10; tick++) {
+            for (int tick = minKeyframeTick; tick <= lastShownTick(); tick++) {
                 var entry = keyframeTimes.ceilingEntry(tick);
-                if (entry == null || entry.getKey() > minTicks + availableTicks + 10) {
+                if (entry == null || entry.getKey() > lastShownTick()) {
                     break;
                 }
                 tick = entry.getKey();
@@ -2712,6 +2718,10 @@ public class TimelineWindow {
             float startX = Math.max(left, x + replayTickToTimelineX(cuts.from(i)));
             float endX = Math.min(right, x + replayTickToTimelineX(Math.min(cuts.to(i), replayServer.getTotalReplayTicks())));
             if (endX - startX < 1) {
+                if (hideCutPieces && startX > left && startX < right) {
+                    // Hidden: only the seam where the film jumps
+                    drawList.addLine(startX, top, startX, bottom, 0x908080FF, 1);
+                }
                 continue;
             }
             drawList.pushClipRect(startX, top, endX, bottom, true);
@@ -2801,6 +2811,9 @@ public class TimelineWindow {
         if (ImGui.menuItem(I18n.get("flashback.cut.restore_all") + "##CutRestoreAll")) {
             restoreAllPieces();
         }
+        if (ImGui.menuItem(I18n.get("flashback.cut.show_cut") + "##CutShow", "", !hideCutPieces)) {
+            hideCutPieces = !hideCutPieces;
+        }
         ImGui.separator();
         ImGui.textDisabled(I18n.get("flashback.cut.hint"));
     }
@@ -2818,6 +2831,11 @@ public class TimelineWindow {
             removeOrRestorePiece();
         }
         ImGuiHelper.tooltip(I18n.get(cut ? "flashback.cut.restore.tooltip" : "flashback.cut.remove.tooltip"));
+        ImGui.sameLine();
+        if (ImGui.smallButton("...##CutMore")) {
+            openPiecePopup = true;
+        }
+        ImGuiHelper.tooltip(I18n.get("flashback.cut.more.tooltip"));
 
         if (openPiecePopup) {
             ImGui.openPopup("##PiecePopup");
@@ -2827,6 +2845,19 @@ public class TimelineWindow {
             renderCutMenuItems();
             ImGui.endPopup();
         }
+    }
+
+    /** The hidden piece whose seam is under the mouse in the lane: a tick inside it, -1 when there is none. */
+    private static int hiddenPieceAt(ReplayServer replayServer, float atX) {
+        if (hiddenRanges.length == 0) {
+            return -1;
+        }
+        for (var piece : com.moulberry.flashback.project.ProjectTrim.pieces(replayServer)) {
+            if (piece.cut() && Math.abs(atX - (x + replayTickToTimelineX(piece.from()))) <= ReplayUI.scaleUi(5)) {
+                return piece.from();
+            }
+        }
+        return -1;
     }
 
     /** The recordings as pieces: the ones in the film in colour, the ones taken out dark. A click picks one. */
@@ -2843,16 +2874,28 @@ public class TimelineWindow {
         boolean laneHovered = mouseY >= laneY && mouseY < laneY + laneHeight && mouseX > left && mouseX < right
             && ImGui.isWindowHovered(ImGuiHoveredFlags.RootAndChildWindows) && !ImGui.isPopupOpen("##PiecePopup");
         int headTick = Math.max(0, replayServer.getReplayTick());
+        boolean hidden = hiddenRanges.length > 0;
+        int hoveredSeam = laneHovered ? hiddenPieceAt(replayServer, mouseX) : -1;
+        float seamHalf = ReplayUI.scaleUi(4);
+        List<float[]> seams = new ArrayList<>();
 
         for (var piece : com.moulberry.flashback.project.ProjectTrim.pieces(replayServer)) {
             float startX = x + replayTickToTimelineX(piece.from());
             float endX = x + replayTickToTimelineX(piece.to());
+            if (hidden && piece.cut()) {
+                // Hidden: a small mark on the seam, which can be clicked to get the piece back
+                if (startX > left - seamHalf && startX < right + seamHalf) {
+                    boolean selectedSeam = selectedPieceTick >= piece.from() && selectedPieceTick < piece.to();
+                    seams.add(new float[]{startX, selectedSeam ? 1 : 0, hoveredSeam == piece.from() ? 1 : 0});
+                }
+                continue;
+            }
             if (endX <= left || startX >= right) {
                 continue;
             }
             float a = Math.max(startX, left - 8) + 1;
             float b = Math.max(a + 1, Math.min(endX, right + 8) - 1);
-            boolean hovered = laneHovered && mouseX >= startX && mouseX < endX;
+            boolean hovered = laneHovered && hoveredSeam < 0 && mouseX >= startX && mouseX < endX;
             boolean selected = selectedPieceTick >= piece.from() && selectedPieceTick < piece.to();
             boolean underHead = selectedPieceTick < 0 && headTick >= piece.from() && headTick < piece.to();
             int colour = (piece.recording() & 1) == 0 ? 0x3FA9ED : 0xFFAA55;
@@ -2888,6 +2931,17 @@ public class TimelineWindow {
             }
             if (hovered) {
                 ImGuiHelper.drawTooltip(I18n.get(piece.cut() ? "flashback.cut.piece.tooltip_cut" : "flashback.cut.piece.tooltip"));
+            }
+        }
+
+        for (float[] seam : seams) {
+            float a = seam[0] - seamHalf;
+            float b = seam[0] + seamHalf;
+            drawList.addRectFilled(a, top - 1, b, bottom + 1, seam[2] != 0 ? 0xFF3A3A46 : 0xFF18181C, 2);
+            drawList.addLine(seam[0], top + 2, seam[0], bottom - 2, 0xFF8080FF, 2);
+            drawList.addRect(a, top - 1, b, bottom + 1, seam[1] != 0 ? 0xFFFFFFFF : 0xFF8080FF, 2, 0, seam[1] != 0 ? 2 : 1);
+            if (seam[2] != 0) {
+                ImGuiHelper.drawTooltip(I18n.get("flashback.cut.seam.tooltip"));
             }
         }
     }
@@ -3124,14 +3178,91 @@ public class TimelineWindow {
     }
 
     private static int replayTickToTimelineX(int tick) {
-        return timelineOffset + (int) ((tick - minTicks) / availableTicks * timelineWidth);
+        return timelineOffset + (int) ((tickToDisplay(tick) - minTicks) / availableTicks * timelineWidth);
+    }
+
+    // ---- Hidden cut pieces: the timeline counts in ticks of the film, the replay in its own ticks ----
+
+    /** Whether what is cut out is hidden, so the pieces around it close up. */
+    private static boolean hideCutPieces = true;
+    /** What is hidden on the timeline in this frame: from, to, from, to, ... in ticks of the replay. */
+    private static int[] hiddenRanges = new int[0];
+
+    /** @return the length of the timeline as it is shown */
+    private static int updateHiddenRanges(ReplayServer replayServer, int totalTicks) {
+        var cuts = replayServer.getCuts();
+        if (!hideCutPieces || cuts.isEmpty()) {
+            hiddenRanges = new int[0];
+            return totalTicks;
+        }
+        int[] ranges = new int[cuts.count() * 2];
+        int hidden = 0;
+        for (int i = 0; i < cuts.count(); i++) {
+            ranges[i * 2] = Math.min(totalTicks, cuts.from(i));
+            ranges[i * 2 + 1] = Math.min(totalTicks, cuts.to(i));
+            hidden += ranges[i * 2 + 1] - ranges[i * 2];
+        }
+        hiddenRanges = ranges;
+        return Math.max(1, totalTicks - hidden);
+    }
+
+    /** Where a tick of the replay is on the timeline as it is shown. Everything inside a hidden piece is at its seam. */
+    private static int tickToDisplay(int tick) {
+        int removed = 0;
+        for (int i = 0; i < hiddenRanges.length; i += 2) {
+            if (tick >= hiddenRanges[i + 1]) {
+                removed += hiddenRanges[i + 1] - hiddenRanges[i];
+            } else {
+                if (tick > hiddenRanges[i]) {
+                    removed += tick - hiddenRanges[i];
+                }
+                break;
+            }
+        }
+        return tick - removed;
+    }
+
+    /** The tick of the replay that is shown at this place of the timeline: at a seam the first one after it. */
+    private static int displayToTick(int display) {
+        int removed = 0;
+        for (int i = 0; i < hiddenRanges.length; i += 2) {
+            if (display < hiddenRanges[i] - removed) {
+                break;
+            }
+            removed += hiddenRanges[i + 1] - hiddenRanges[i];
+        }
+        return display + removed;
+    }
+
+    private static int firstShownTick() {
+        return displayToTick(Math.max(0, minTicks - 10)) - 10;
+    }
+
+    private static int lastShownTick() {
+        return displayToTick((int) (minTicks + availableTicks) + 10) + 10;
+    }
+
+    /** With the cut pieces hidden, a step with the arrow keys does not end inside one. */
+    private static int outOfHiddenCut(ReplayServer replayServer, int tick, boolean forwards) {
+        var cuts = replayServer.getCuts();
+        if (!hideCutPieces || !cuts.contains(tick)) {
+            return tick;
+        }
+        if (forwards) {
+            int after = cuts.skip(tick);
+            if (after <= replayServer.getTotalReplayTicks()) {
+                return after;
+            }
+        }
+        int before = cuts.before(tick);
+        return before >= 0 ? before : tick;
     }
 
     private static int timelineXToReplayTick(float x) {
         float relativeX = x - timelineOffset;
         float amount = Math.max(0, Math.min(1, relativeX/timelineWidth));
         int numTicks = Math.round(amount * availableTicks);
-        return minTicks + numTicks;
+        return displayToTick(minTicks + numTicks);
     }
 
     private static int timelineDeltaToReplayTickDelta(float x) {
