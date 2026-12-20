@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "flashbackmcp",
+  "version": "1.0.0",
+  "name": "MCP for Flashback",
+  "description": "Lets Claude drive the Flashback replay editor. Listens on this computer only.",
+  "environment": "client",
+  "entrypoints": { "client": ["flashbackmcp.FlashbackMcp"] },
+  "depends": { "flashback": "*", "minecraft": "~26.2" }
+}
