@@ -177,6 +177,46 @@ public interface EditorSceneHistoryAction {
         }
     }
 
+    /**
+     * How the recordings on the timeline are cut up, see {@link com.moulberry.flashback.project.ProjectTrim}. That is
+     * not part of a scene, but it is undone and redone with the same keys as everything else in the editor.
+     */
+    record SetRecordingCuts(java.util.List<com.moulberry.flashback.project.RecordingCuts> cuts) implements EditorSceneHistoryAction {
+        public SetRecordingCuts {
+            cuts = java.util.List.copyOf(cuts);
+        }
+
+        @Override
+        public void apply(EditorScene editorScene) {
+            com.moulberry.flashback.project.ProjectTrim.setAll(this.cuts);
+        }
+
+        public static class TypeAdapter implements JsonSerializer<SetRecordingCuts>, JsonDeserializer<SetRecordingCuts> {
+            @Override
+            public SetRecordingCuts deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
+                java.util.List<com.moulberry.flashback.project.RecordingCuts> cuts = new java.util.ArrayList<>();
+                for (JsonElement element : json.getAsJsonObject().getAsJsonArray("recordings")) {
+                    cuts.add(com.moulberry.flashback.project.RecordingCuts.read(element.getAsJsonObject(), Integer.MAX_VALUE));
+                }
+                return new SetRecordingCuts(cuts);
+            }
+
+            @Override
+            public JsonElement serialize(SetRecordingCuts src, Type typeOfSrc, JsonSerializationContext context) {
+                JsonObject jsonObject = new JsonObject();
+                jsonObject.addProperty("action_type", "set_recording_cuts");
+                com.google.gson.JsonArray recordings = new com.google.gson.JsonArray();
+                for (com.moulberry.flashback.project.RecordingCuts cuts : src.cuts) {
+                    JsonObject recording = new JsonObject();
+                    cuts.write(recording);
+                    recordings.add(recording);
+                }
+                jsonObject.add("recordings", recordings);
+                return jsonObject;
+            }
+        }
+    }
+
     class TypeAdapter implements JsonSerializer<EditorSceneHistoryAction>, JsonDeserializer<EditorSceneHistoryAction> {
         @Override
         public EditorSceneHistoryAction deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
@@ -188,6 +228,7 @@ public interface EditorSceneHistoryAction {
                 case "add_track" -> context.deserialize(json, AddTrack.class);
                 case "remove_track" -> context.deserialize(json, RemoveTrack.class);
                 case "edit_build" -> context.deserialize(json, EditBuild.class);
+                case "set_recording_cuts" -> context.deserialize(json, SetRecordingCuts.class);
                 default -> throw new IllegalStateException("Unknown action type: " + type);
             };
         }
@@ -213,6 +254,7 @@ public interface EditorSceneHistoryAction {
                     jsonObject.addProperty("action_type", "remove_track");
                 }
                 case EditBuild editBuild -> jsonObject = (JsonObject) context.serialize(editBuild);
+                case SetRecordingCuts setRecordingCuts -> jsonObject = (JsonObject) context.serialize(setRecordingCuts);
                 default -> throw new IllegalStateException("Unknown action type: " + src.getClass());
             }
             return jsonObject;

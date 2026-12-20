@@ -160,11 +160,17 @@ public final class ProjectTrim {
             return Result.FAILED;
         }
         server.setRecordingCuts(all);
+        if (what == 1) {
+            moveHeadOutOfCut(server);
+        }
+        return Result.DONE;
+    }
 
-        // The playback head does not stay inside what was just taken out
+    /** The playback head does not stay inside what was just taken out. */
+    private static void moveHeadOutOfCut(ReplayServer server) {
         TimelineCuts cuts = server.getCuts();
         int head = server.getReplayTick();
-        if (what == 1 && cuts.contains(head)) {
+        if (cuts.contains(head)) {
             int after = cuts.skip(head);
             if (after > server.getTotalReplayTicks()) {
                 after = cuts.before(head);
@@ -173,6 +179,36 @@ public final class ProjectTrim {
                 server.goToReplayTick(after);
             }
         }
+    }
+
+    /** Everything at once, as it was before or after a change: for undo and redo. */
+    public static Result setAll(List<RecordingCuts> wanted) {
+        ReplayServer server = Flashback.getReplayServer();
+        if (server == null) {
+            return Result.FAILED;
+        }
+        List<PlaybackSource.Segment> segments = server.getSegments();
+        if (segments.isEmpty() || wanted.size() != segments.size()) {
+            return Result.FAILED;
+        }
+        List<RecordingCuts> all = new ArrayList<>();
+        int left = 0;
+        for (int i = 0; i < segments.size(); i++) {
+            RecordingCuts fitted = wanted.get(i).fitted(segments.get(i).lengthTicks());
+            all.add(fitted);
+            left += segments.get(i).lengthTicks() - fitted.cutTicks();
+        }
+        if (all.equals(server.getRecordingCuts())) {
+            return Result.NOTHING;
+        }
+        if (left <= 0) {
+            return Result.NOTHING_LEFT;
+        }
+        if (!save(server, segments, all)) {
+            return Result.FAILED;
+        }
+        server.setRecordingCuts(all);
+        moveHeadOutOfCut(server);
         return Result.DONE;
     }
 

@@ -216,6 +216,10 @@ public class TimelineWindow {
                 editorSceneStampIsWrite = false;
                 editorScene = null;
             }
+        } else if (pendingCutAction != CUT_NONE) {
+            // Asked for from the menu at the top while the timeline is folded away
+            pendingCutAction = CUT_NONE;
+            ReplayUI.setInfoOverlayShort(I18n.get("flashback.cut.need_timeline"));
         }
         ImGui.end();
     }
@@ -258,6 +262,9 @@ public class TimelineWindow {
         }
 
         selectedKeyframesList.removeIf(k -> !k.checkValid(editorScene));
+
+        runPendingCutAction(replayServer);
+        renderCutConfirm(replayServer);
 
         if (editingKeyframeTrack >= 0 && editingKeyframeTick >= 0) {
             for (SelectedKeyframes selectedKeyframes : selectedKeyframesList) {
@@ -882,7 +889,10 @@ public class TimelineWindow {
             editorScene.undo(ReplayUI::setInfoOverlayShort);
             editorState.markDirty();
         }
-        if (Keybinds.REDO.isPressed(false)) {
+        // Ctrl+Shift+Z is redo too, as in most programs
+        boolean pressedRedoWithShift = ReplayUI.getIO().getKeyCtrl() && ReplayUI.getIO().getKeyShift() && !ReplayUI.getIO().getKeyAlt()
+            && ImGuiHelper.isGlfwBindingClicked(GLFW.GLFW_KEY_Z, false);
+        if (Keybinds.REDO.isPressed(false) || pressedRedoWithShift) {
             upgradeToSceneWrite();
             editorScene.redo(ReplayUI::setInfoOverlayShort);
             editorState.markDirty();
@@ -914,8 +924,8 @@ public class TimelineWindow {
 
         if (pressedDelete && !selectedKeyframesList.isEmpty()) {
             removeAllSelectedKeyframes();
-        } else if (pressedDelete && selectedPieceTick >= 0 && !ReplayUI.getIO().getWantTextInput() && !targetPieceIsCut()) {
-            // The piece of a recording that was clicked
+        } else if (ImGui.isKeyPressed(GLFW.GLFW_KEY_DELETE, false) && selectedPieceTick >= 0 && !ReplayUI.getIO().getWantTextInput() && !targetPieceIsCut()) {
+            // The piece of a recording that was clicked. Only Delete itself, and it asks first
             removeOrRestorePiece();
         }
 
@@ -2746,7 +2756,20 @@ public class TimelineWindow {
         if (selectedPieceTick >= 0 && selectedPieceTick <= replayServer.getTotalReplayTicks()) {
             return selectedPieceTick;
         }
-        return Math.max(0, replayServer.getReplayTick());
+        // Nothing is picked: the piece the film is at. Right after a piece is taken out the head is still on its way
+        // out of it, and the button must not turn into "restore" under the mouse for that moment
+        int head = Math.max(0, replayServer.getReplayTick());
+        var cuts = replayServer.getCuts();
+        if (cuts.contains(head)) {
+            int after = cuts.skip(head);
+            if (after > replayServer.getTotalReplayTicks()) {
+                after = cuts.before(head);
+            }
+            if (after >= 0) {
+                return after;
+            }
+        }
+        return head;
     }
 
     public static boolean targetPieceIsCut() {
@@ -2767,36 +2790,154 @@ public class TimelineWindow {
         }));
     }
 
+    private static final int CUT_NONE = 0;
+    private static final int CUT_SPLIT = 1;
+    private static final int CUT_REMOVE_OR_RESTORE = 2;
+    private static final int CUT_RESTORE_ALL = 3;
+    private static final int CUT_UNDO = 4;
+    private static final int CUT_REDO = 5;
+
+    /** What a button or a menu asked for. Done in the next frame of the timeline, where the history can be written. */
+    private static int pendingCutAction = CUT_NONE;
+    /** What the question on screen is about: taking a piece out, or putting everything back. */
+    private static int confirmCutAction = CUT_NONE;
+    private static int confirmCutTick = -1;
+    private static int selectedBeforeConfirm = -1;
+    private static boolean openCutConfirm = false;
+
     /** Cuts the recording through where the playback head is. */
     public static void splitAtHead() {
-        ReplayServer replayServer = Flashback.getReplayServer();
-        if (replayServer == null) {
-            return;
-        }
-        selectedPieceTick = -1;
-        showCutResult(com.moulberry.flashback.project.ProjectTrim.splitAt(Math.max(0, replayServer.getReplayTick())),
-            "flashback.cut.split.done", "flashback.cut.split.nothing");
+        pendingCutAction = CUT_SPLIT;
     }
 
-    /** Takes the piece out of the film, or puts it back when it is out. */
+    /** Takes the piece out of the film, after asking, or puts it back when it is out. */
     public static void removeOrRestorePiece() {
-        ReplayServer replayServer = Flashback.getReplayServer();
-        if (replayServer == null) {
-            return;
+        pendingCutAction = CUT_REMOVE_OR_RESTORE;
+    }
+
+    /** After asking. */
+    public static void restoreAllPieces() {
+        pendingCutAction = CUT_RESTORE_ALL;
+    }
+
+    /** One change with its undo step: the cuts as they were before go into the history of the editor. */
+    private static void cutWithHistory(ReplayServer replayServer, java.util.function.Supplier<com.moulberry.flashback.project.ProjectTrim.Result> change,
+            String done, String nothing, String name) {
+        List<com.moulberry.flashback.project.RecordingCuts> before = replayServer.getRecordingCuts();
+        com.moulberry.flashback.project.ProjectTrim.Result result = change.get();
+        if (result == com.moulberry.flashback.project.ProjectTrim.Result.DONE) {
+            upgradeToSceneWrite();
+            editorScene.push(new EditorSceneHistoryEntry(
+                List.of(new EditorSceneHistoryAction.SetRecordingCuts(before)),
+                List.of(new EditorSceneHistoryAction.SetRecordingCuts(replayServer.getRecordingCuts())),
+                I18n.get(name)));
+            editorState.markDirty();
         }
-        int tick = pieceTargetTick(replayServer);
-        boolean cut = targetPieceIsCut();
-        selectedPieceTick = -1;
-        if (cut) {
-            showCutResult(com.moulberry.flashback.project.ProjectTrim.restoreAt(tick), "flashback.cut.restore.done", "flashback.cut.nothing");
-        } else {
-            showCutResult(com.moulberry.flashback.project.ProjectTrim.removeAt(tick), "flashback.cut.remove.done", "flashback.cut.nothing");
+        showCutResult(result, done, nothing);
+    }
+
+    private static void runPendingCutAction(ReplayServer replayServer) {
+        int action = pendingCutAction;
+        pendingCutAction = CUT_NONE;
+        switch (action) {
+            case CUT_SPLIT -> {
+                selectedPieceTick = -1;
+                int tick = Math.max(0, replayServer.getReplayTick());
+                cutWithHistory(replayServer, () -> com.moulberry.flashback.project.ProjectTrim.splitAt(tick),
+                    "flashback.cut.split.done", "flashback.cut.split.nothing", "flashback.cut.history.split");
+            }
+            case CUT_REMOVE_OR_RESTORE -> {
+                int tick = pieceTargetTick(replayServer);
+                var piece = com.moulberry.flashback.project.ProjectTrim.pieceAt(replayServer, tick);
+                if (piece == null) {
+                    return;
+                }
+                if (piece.cut()) {
+                    selectedPieceTick = -1;
+                    cutWithHistory(replayServer, () -> com.moulberry.flashback.project.ProjectTrim.restoreAt(tick),
+                        "flashback.cut.restore.done", "flashback.cut.nothing", "flashback.cut.history.restore");
+                } else {
+                    // Never without asking. The piece is marked, so it is clear which one the question is about
+                    selectedBeforeConfirm = selectedPieceTick;
+                    selectedPieceTick = Math.max(piece.from(), Math.min(piece.to() - 1, tick));
+                    confirmCutAction = CUT_REMOVE_OR_RESTORE;
+                    confirmCutTick = selectedPieceTick;
+                    openCutConfirm = true;
+                }
+            }
+            case CUT_RESTORE_ALL -> {
+                confirmCutAction = CUT_RESTORE_ALL;
+                openCutConfirm = true;
+            }
+            case CUT_UNDO -> {
+                upgradeToSceneWrite();
+                editorScene.undo(ReplayUI::setInfoOverlayShort);
+                editorState.markDirty();
+            }
+            case CUT_REDO -> {
+                upgradeToSceneWrite();
+                editorScene.redo(ReplayUI::setInfoOverlayShort);
+                editorState.markDirty();
+            }
+            default -> {}
         }
     }
 
-    public static void restoreAllPieces() {
-        selectedPieceTick = -1;
-        showCutResult(com.moulberry.flashback.project.ProjectTrim.restoreAll(), "flashback.cut.restore_all.done", "flashback.cut.nothing");
+    /** "Are you sure?" before a piece is taken out of the film and before everything is put back. */
+    private static void renderCutConfirm(ReplayServer replayServer) {
+        if (openCutConfirm) {
+            openCutConfirm = false;
+            ImGui.openPopup("###CutConfirm");
+        }
+        boolean all = confirmCutAction == CUT_RESTORE_ALL;
+        String title = I18n.get(all ? "flashback.cut.confirm.restore_all.title" : "flashback.cut.confirm.remove.title") + "###CutConfirm";
+        if (!ImGuiHelper.beginPopupModal(title, ImGuiWindowFlags.AlwaysAutoResize)) {
+            return;
+        }
+        boolean close = false;
+        if (all) {
+            ImGui.textUnformatted(I18n.get("flashback.cut.confirm.restore_all.text1"));
+            ImGui.textUnformatted(I18n.get("flashback.cut.confirm.restore_all.text2"));
+        } else {
+            var piece = com.moulberry.flashback.project.ProjectTrim.pieceAt(replayServer, confirmCutTick);
+            if (piece == null || piece.cut()) {
+                close = true;
+            } else {
+                var segments = replayServer.getSegments();
+                String name = piece.recording() < segments.size() ? segments.get(piece.recording()).name() : "";
+                int start = piece.recording() < segments.size() ? segments.get(piece.recording()).startTick() : 0;
+                ImGui.textUnformatted(I18n.get("flashback.cut.confirm.remove.text1", ticksToTimestamp(piece.to() - piece.from())));
+                ImGui.textUnformatted(I18n.get("flashback.cut.confirm.remove.text2", (piece.recording() + 1) + ". " + name,
+                    ticksToTimestamp(piece.from() - start), ticksToTimestamp(piece.to() - start)));
+                ImGui.textDisabled(I18n.get("flashback.cut.confirm.remove.text3"));
+            }
+        }
+        ImGui.dummy(0, ReplayUI.scaleUi(4));
+        if (!close && ImGui.button(I18n.get(all ? "flashback.cut.confirm.restore_all.yes" : "flashback.cut.confirm.remove.yes"))) {
+            if (all) {
+                selectedPieceTick = -1;
+                cutWithHistory(replayServer, com.moulberry.flashback.project.ProjectTrim::restoreAll,
+                    "flashback.cut.restore_all.done", "flashback.cut.nothing", "flashback.cut.history.restore_all");
+            } else {
+                int tick = confirmCutTick;
+                selectedPieceTick = -1;
+                cutWithHistory(replayServer, () -> com.moulberry.flashback.project.ProjectTrim.removeAt(tick),
+                    "flashback.cut.remove.done", "flashback.cut.nothing", "flashback.cut.history.remove");
+            }
+            close = true;
+        }
+        ImGui.sameLine();
+        if (ImGui.button(I18n.get("gui.cancel")) || ReplayUI.consumeCancel()) {
+            if (!all) {
+                selectedPieceTick = selectedBeforeConfirm;
+            }
+            close = true;
+        }
+        if (close) {
+            confirmCutAction = CUT_NONE;
+            ImGui.closeCurrentPopup();
+        }
+        ImGui.endPopup();
     }
 
     /** For the menu at the top and for a right click on a piece. */
@@ -2811,6 +2952,14 @@ public class TimelineWindow {
         if (ImGui.menuItem(I18n.get("flashback.cut.restore_all") + "##CutRestoreAll")) {
             restoreAllPieces();
         }
+        ImGui.separator();
+        if (ImGui.menuItem(I18n.get("flashback.cut.undo") + "##CutUndo", "Ctrl+Z")) {
+            pendingCutAction = CUT_UNDO;
+        }
+        if (ImGui.menuItem(I18n.get("flashback.cut.redo") + "##CutRedo", "Ctrl+Shift+Z")) {
+            pendingCutAction = CUT_REDO;
+        }
+        ImGui.separator();
         if (ImGui.menuItem(I18n.get("flashback.cut.show_cut") + "##CutShow", "", !hideCutPieces)) {
             hideCutPieces = !hideCutPieces;
         }

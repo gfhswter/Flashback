@@ -132,8 +132,12 @@ public final class BuildTimeline {
         var window = minecraft.getWindow();
         boolean control = com.mojang.blaze3d.platform.InputConstants.isKeyDown(window, org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_CONTROL)
             || com.mojang.blaze3d.platform.InputConstants.isKeyDown(window, org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_CONTROL);
-        boolean undo = control && com.mojang.blaze3d.platform.InputConstants.isKeyDown(window, org.lwjgl.glfw.GLFW.GLFW_KEY_Z);
-        boolean redo = control && com.mojang.blaze3d.platform.InputConstants.isKeyDown(window, org.lwjgl.glfw.GLFW.GLFW_KEY_Y);
+        boolean shift = com.mojang.blaze3d.platform.InputConstants.isKeyDown(window, org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_SHIFT)
+            || com.mojang.blaze3d.platform.InputConstants.isKeyDown(window, org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_SHIFT);
+        boolean keyZ = com.mojang.blaze3d.platform.InputConstants.isKeyDown(window, org.lwjgl.glfw.GLFW.GLFW_KEY_Z);
+        // Ctrl+Shift+Z is redo, like Ctrl+Y
+        boolean undo = control && keyZ && !shift;
+        boolean redo = control && (com.mojang.blaze3d.platform.InputConstants.isKeyDown(window, org.lwjgl.glfw.GLFW.GLFW_KEY_Y) || (keyZ && shift));
         boolean building = com.moulberry.flashback.Flashback.isInReplay() && com.moulberry.flashback.Flashback.EXPORT_JOB == null && minecraft.gui.screen() == null
             && minecraft.player != null && !minecraft.player.isSpectator() && !com.moulberry.flashback.editor.ui.ReplayUI.isActive();
         if (building && undo && !undoDown) step(false);
