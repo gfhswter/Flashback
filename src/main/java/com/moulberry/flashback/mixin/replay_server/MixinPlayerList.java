@@ -27,7 +27,13 @@ public class MixinPlayerList {
 
     @WrapWithCondition(method = "placeNewPlayer", at = @At(value = "INVOKE", target = "Lorg/slf4j/Logger;info(Ljava/lang/String;[Ljava/lang/Object;)V", remap = false))
     public boolean placeNewPlayer_logInfo(Logger instance, String s, Object[] objects) {
-        return !(this.server instanceof ReplayServer);
+        return !(this.server instanceof ReplayServer) && !com.moulberry.flashback.scene.Actor.isJoining();
+    }
+
+    // Actors of a live scene come and go without a message in the chat, it would be in the film
+    @WrapWithCondition(method = "placeNewPlayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/players/PlayerList;broadcastSystemMessage(Lnet/minecraft/network/chat/Component;Z)V"))
+    public boolean placeNewPlayer_joinMessage(PlayerList instance, net.minecraft.network.chat.Component message, boolean overlay) {
+        return !com.moulberry.flashback.scene.Actor.isJoining();
     }
 
     @WrapOperation(method = "placeNewPlayer", at = @At(value = "NEW", target = "(Lnet/minecraft/server/MinecraftServer;Lnet/minecraft/network/Connection;Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/server/network/CommonListenerCookie;)Lnet/minecraft/server/network/ServerGamePacketListenerImpl;"))

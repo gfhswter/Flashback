@@ -111,7 +111,7 @@ public final class TakeTerrain {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (player.level() != level) continue;
             putAround(current, level, player.chunkPosition(), server.getPlayerList().getViewDistance() + MARGIN);
-            edge = edge(current, player);
+            if (!(player instanceof com.moulberry.flashback.scene.Actor)) edge = edge(current, player);
         }
         edgeBlocks = edge;
     }

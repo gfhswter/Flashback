@@ -266,7 +266,7 @@ public final class OverdubSession {
         Context active = context;
         return stage == Stage.RECORDING && active != null ? active.player : null;
     }
-    public static boolean isBusy() { return stage != Stage.IDLE; }
+    public static boolean isBusy() { return stage != Stage.IDLE || com.moulberry.flashback.scene.LiveScene.isActive(); }
     public static int recordedTicks() { return OverdubRecorder.tickCount(); }
     public static boolean isCountingDown() { return countdownEndsAt != 0; }
     public static long countdownRemainingMillis() { return countdownEndsAt == 0 ? 0 : Math.max(0, countdownEndsAt - System.currentTimeMillis()); }
@@ -834,7 +834,7 @@ public final class OverdubSession {
      * The playable copy of the world only exists for recording a take. Once the take is saved (or cancelled)
      * and the replay is open again, it would only clutter the singleplayer world list.
      */
-    private static void deleteTemporaryWorld(@Nullable Path worldFolder) {
+    public static void deleteTemporaryWorld(@Nullable Path worldFolder) {
         if (worldFolder == null) return;
         Path saves = Minecraft.getInstance().getLevelSource().getBaseDir().toAbsolutePath().normalize();
         Path folder = worldFolder.toAbsolutePath().normalize();

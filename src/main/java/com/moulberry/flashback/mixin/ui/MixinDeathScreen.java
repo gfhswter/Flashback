@@ -1,6 +1,8 @@
 package com.moulberry.flashback.mixin.ui;
 
+import com.moulberry.flashback.Flashback;
 import com.moulberry.flashback.overdub.OverdubSession;
+import com.moulberry.flashback.scene.LiveScene;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.DeathScreen;
@@ -24,6 +26,11 @@ public abstract class MixinDeathScreen extends Screen {
 
     @Inject(method = "init", at = @At("TAIL"))
     public void addTryAgain(CallbackInfo ci) {
+        if (LiveScene.phase() == LiveScene.Phase.ROLLING) {
+            this.addRenderableWidget(Button.builder(Component.translatable("flashback.scene.button.retake", Flashback.retakeOverdubKeyBind.getTranslatedKeyMessage()),
+                button -> LiveScene.retake()).bounds(this.width / 2 - 100, this.height / 4 + 120, 200, 20).build());
+            return;
+        }
         if (!OverdubSession.isRecording()) return;
         this.addRenderableWidget(Button.builder(Component.translatable("flashback.overdub.again.death"), button -> {
             Minecraft.getInstance().gui.setScreen(null);

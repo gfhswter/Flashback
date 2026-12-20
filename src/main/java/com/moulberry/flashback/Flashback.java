@@ -292,6 +292,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         Keybinds.load(config);
         TempFolderProvider.tryDeleteStaleFolders(TempFolderProvider.TempFolderType.SERVER);
         com.moulberry.flashback.worldexport.ReplayWorldExporter.register();
+        com.moulberry.flashback.scene.LiveScene.register();
         com.moulberry.flashback.overdub.OverdubSession.register();
         com.moulberry.flashback.worldbuild.BuildCommands.register();
         com.moulberry.flashback.worldbuild.BuildTools.register();
@@ -1135,7 +1136,8 @@ public class Flashback implements ModInitializer, ClientModInitializer {
 
     public static void cancelRecordingReplay() {
         if (com.moulberry.flashback.overdub.OverdubSession.isBusy()) {
-            com.moulberry.flashback.overdub.OverdubSession.cancel();
+            if (com.moulberry.flashback.scene.LiveScene.isActive()) com.moulberry.flashback.scene.LiveScene.cancel();
+            else com.moulberry.flashback.overdub.OverdubSession.cancel();
             return;
         }
         Recorder recorder = RECORDER;
@@ -1154,9 +1156,15 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         }
     }
 
+    /** A finished recording that couldn't be saved by itself: the player is asked where to put it. */
+    public static void offerReplaySave(Path recordFolder) {
+        pendingReplaySave.add(recordFolder);
+    }
+
     public static void finishRecordingReplay() {
         if (com.moulberry.flashback.overdub.OverdubSession.isBusy()) {
-            com.moulberry.flashback.overdub.OverdubSession.finish();
+            if (com.moulberry.flashback.scene.LiveScene.isActive()) com.moulberry.flashback.scene.LiveScene.finish();
+            else com.moulberry.flashback.overdub.OverdubSession.finish();
             return;
         }
         if (RECORDER == null) {

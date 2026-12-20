@@ -315,6 +315,9 @@ public class FlashbackConfigV1 {
         public int overdubRewindSeconds = 3;
         public boolean overdubShowGhosts = true;
         public int overdubSpeedPercent = 100;
+
+        public boolean sceneTakesCast = true;
+        public net.minecraft.world.level.GameType sceneGameMode = net.minecraft.world.level.GameType.SURVIVAL;
     }
 
     public SubcategoryInternalExport internalExport = new SubcategoryInternalExport();

@@ -24,6 +24,7 @@ import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import com.moulberry.flashback.overdub.OverdubSession;
+import com.moulberry.flashback.scene.LiveScene;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import org.spongepowered.asm.mixin.Mixin;
@@ -43,6 +44,37 @@ public abstract class MixinPauseScreen extends Screen {
 
     @WrapOperation(method = "createPauseMenu", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/layouts/GridLayout;arrangeElements()V"))
     public void createPauseMenuBelow(GridLayout instance, Operation<Void> original, @Local GridLayout.RowHelper rowHelper) {
+        if (LiveScene.isOpen()) {
+            rowHelper.addChild(new BottomTextWidget(204, 24, Component.literal(String.valueOf(LiveScene.name())), Minecraft.getInstance().font), 2);
+            rowHelper.addChild(Button.builder(Component.translatable(LiveScene.phase() == LiveScene.Phase.ROLLING ? "flashback.scene.button.hold"
+                : "flashback.scene.button.action", Flashback.rewindOverdubKeyBind.getTranslatedKeyMessage()), btn -> {
+                Minecraft.getInstance().gui.setScreen(null);
+                LiveScene.toggle();
+            }).width(204).build(), 2);
+            if (LiveScene.recordedTicks() > 0) {
+                rowHelper.addChild(Button.builder(Component.translatable("flashback.scene.button.retake",
+                        Flashback.retakeOverdubKeyBind.getTranslatedKeyMessage()), btn -> {
+                    Minecraft.getInstance().gui.setScreen(null);
+                    LiveScene.retake();
+                }).width(204).build(), 2);
+                rowHelper.addChild(Button.builder(Component.translatable("flashback.scene.button.finish"), btn -> {
+                    Minecraft.getInstance().gui.setScreen(null);
+                    LiveScene.finish();
+                }).width(204).build(), 2);
+            }
+            rowHelper.addChild(Button.builder(Component.translatable("flashback.scene.button.cancel"), btn -> {
+                if (LiveScene.recordedTicks() == 0) {
+                    LiveScene.cancel();
+                    return;
+                }
+                Minecraft.getInstance().gui.setScreen(new ConfirmScreen(value -> {
+                    if (value) LiveScene.cancel();
+                    else Minecraft.getInstance().gui.setScreen(new PauseScreen(true));
+                }, Component.translatable("flashback.scene.cancel.title"), Component.translatable("flashback.scene.cancel.description")));
+            }).width(204).build(), 2);
+            original.call(instance);
+            return;
+        }
         if (OverdubSession.isRecording() || OverdubSession.stage() == OverdubSession.Stage.SAVE_FAILED) {
             rowHelper.addChild(new BottomTextWidget(204, 24, Component.translatable("flashback.overdub"), Minecraft.getInstance().font), 2);
             rowHelper.addChild(Button.builder(Component.translatable("flashback.overdub.finish"), btn -> {

@@ -74,6 +74,10 @@ public abstract class MixinAbstractClientPlayer extends Player {
                 }
                 cir.setReturnValue(skinOverridePlayerInfo.getSkin());
             }
+        } else {
+            // An actor of a live scene in a skin from a file
+            FilePlayerSkin actorSkin = com.moulberry.flashback.scene.Cast.skin(this.getUUID());
+            if (actorSkin != null) cir.setReturnValue(actorSkin.getSkin());
         }
     }
 

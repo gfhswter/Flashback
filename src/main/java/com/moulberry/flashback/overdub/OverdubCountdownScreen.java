@@ -11,14 +11,25 @@ import net.minecraft.network.chat.Component;
  */
 public class OverdubCountdownScreen extends Screen {
 
+    private final java.util.function.LongSupplier remaining;
+    private final Component hint;
+
     public OverdubCountdownScreen() {
-        super(Component.translatable("flashback.overdub.countdown_title"));
+        this(Component.translatable("flashback.overdub.countdown_title"), Component.translatable("flashback.overdub.countdown_hint",
+            Flashback.retakeOverdubKeyBind.getTranslatedKeyMessage()), OverdubSession::countdownRemainingMillis);
+    }
+
+    /** @param remaining milliseconds until it ends */
+    public OverdubCountdownScreen(Component title, Component hint, java.util.function.LongSupplier remaining) {
+        super(title);
+        this.hint = hint;
+        this.remaining = remaining;
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
-        long remaining = OverdubSession.countdownRemainingMillis();
+        long remaining = this.remaining.getAsLong();
         int seconds = (int) Math.max(1, Math.ceil(remaining / 1000.0));
         float withinSecond = (remaining % 1000) / 1000f;
 
@@ -31,8 +42,7 @@ public class OverdubCountdownScreen extends Screen {
         graphics.pose().popMatrix();
 
         graphics.centeredText(this.font, this.title, this.width / 2, this.height / 2 + 34, 0xFFFFFFFF);
-        graphics.centeredText(this.font, Component.translatable("flashback.overdub.countdown_hint",
-            Flashback.retakeOverdubKeyBind.getTranslatedKeyMessage()), this.width / 2, this.height / 2 + 48, 0xFFAAAAAA);
+        graphics.centeredText(this.font, this.hint, this.width / 2, this.height / 2 + 48, 0xFFAAAAAA);
     }
 
     @Override

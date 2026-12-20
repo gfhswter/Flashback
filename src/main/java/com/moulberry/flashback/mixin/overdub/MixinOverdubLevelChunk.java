@@ -19,6 +19,7 @@ public abstract class MixinOverdubLevelChunk {
     @Inject(method = "setBlockState", at = @At("HEAD"))
     private void flashback$rememberOverdubBlock(BlockPos pos, BlockState state, int flags,
                                                 CallbackInfoReturnable<BlockState> cir) {
+        com.moulberry.flashback.scene.SceneBlocks.changing(this.level, pos, (LevelChunk) (Object) this);
         if (OverdubRecorder.isRecording()) {
             OverdubRecorder.blockChanging(this.level, pos, (LevelChunk) (Object) this);
         }

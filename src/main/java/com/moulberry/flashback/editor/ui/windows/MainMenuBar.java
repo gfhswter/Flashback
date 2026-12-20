@@ -139,6 +139,7 @@ public class MainMenuBar {
             TimelineWindow.renderCutMenuItems();
             ImGui.endMenu();
         }
+        if (playing != null) LiveSceneMenu.render();
 
         if (ImGui.menuItem(I18n.get("flashback.preferences") + "##Preferences")) {
             PreferencesWindow.open();

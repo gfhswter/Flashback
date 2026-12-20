@@ -423,7 +423,10 @@ public abstract class MixinMinecraft extends ReentrantBlockableEventLoop<Runnabl
 
     @Inject(method = "pauseIfInactive", at = @At("HEAD"), cancellable = true)
     public void pauseIfInactive(CallbackInfo ci) {
-        if (Flashback.isInReplay()) {
+        // A scene holds still anyway while it is prepared, and somebody may be telling Claude what the actors do
+        boolean scene = com.moulberry.flashback.scene.LiveScene.isActive()
+            && com.moulberry.flashback.scene.LiveScene.phase() != com.moulberry.flashback.scene.LiveScene.Phase.ROLLING;
+        if (scene || Flashback.isInReplay()) {
             ci.cancel();
         }
     }

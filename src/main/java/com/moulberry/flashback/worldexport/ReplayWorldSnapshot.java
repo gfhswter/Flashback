@@ -202,10 +202,17 @@ public record ReplayWorldSnapshot(ResourceKey<Level> dimension, List<Chunk> chun
             throw new IllegalStateException("The starting position's replay chunk has not loaded yet");
         }
 
+        List<CapturedEntity> entities = captureEntities(level, entity -> capturedChunks.contains(entity.chunkPosition().pack()));
+        return new ReplayWorldSnapshot(exportDimension, List.copyOf(chunks), List.copyOf(entities), position, yRot, xRot,
+            level.getOverworldClockTime(), level.isRaining(), level.isThundering(), playerState,
+            moreTerrain ? moreTerrain(server, level, center, capturedChunks) : null);
+    }
+
+    /** Server thread: every entity of a level but the players, each one on its own even when it rides another. */
+    public static List<CapturedEntity> captureEntities(ServerLevel level, java.util.function.Predicate<Entity> wanted) {
         List<CapturedEntity> entities = new ArrayList<>();
         for (Entity entity : level.getAllEntities()) {
-            if (entity instanceof Player || entity.isRemoved()
-                    || !capturedChunks.contains(entity.chunkPosition().pack())) {
+            if (entity instanceof Player || entity.isRemoved() || !wanted.test(entity)) {
                 continue;
             }
             try (ProblemReporter.ScopedCollector problems = new ProblemReporter.ScopedCollector(entity.problemPath(), Flashback.LOGGER)) {
@@ -219,9 +226,30 @@ public record ReplayWorldSnapshot(ResourceKey<Level> dimension, List<Chunk> chun
                 }
             }
         }
-        return new ReplayWorldSnapshot(exportDimension, List.copyOf(chunks), List.copyOf(entities), position, yRot, xRot,
-            level.getOverworldClockTime(), level.isRaining(), level.isThundering(), playerState,
-            moreTerrain ? moreTerrain(server, level, center, capturedChunks) : null);
+        return entities;
+    }
+
+    /**
+     * Client thread: what a recorded player has on them at this moment, standing still and on foot; null when they aren't
+     * there.
+     */
+    public static @Nullable PlayerState playerState(Minecraft minecraft, UUID recorded) {
+        ReplayServer server = Flashback.getReplayServer();
+        if (server == null || minecraft.level == null) return null;
+        ResourceKey<Level> dimension = minecraft.level.dimension();
+        return server.submit(() -> {
+            ServerLevel level = server.getLevel(dimension);
+            if (level == null || !(level.getEntity(recorded) instanceof Player player) || player instanceof ReplayPlayer || player.isRemoved()) return null;
+            PlayerState state = PlayerState.capture(player);
+            return new PlayerState(state.inventory, state.equipment, state.selectedSlot, state.health, state.absorption, state.food,
+                state.experienceLevel, state.totalExperience, state.experienceProgress, state.abilities, Vec3.ZERO, true, 0, state.effects, null);
+        }).join();
+    }
+
+    /** The same world, entered with these things. */
+    public ReplayWorldSnapshot withPlayer(@Nullable PlayerState state) {
+        return new ReplayWorldSnapshot(this.dimension, this.chunks, this.entities, this.position, this.yRot, this.xRot, this.dayTime,
+            this.raining, this.thundering, state, this.moreTerrain);
     }
 
     private static @Nullable TakeTerrain.Source moreTerrain(ReplayServer server, ServerLevel level, ChunkPos center, Set<Long> captured) {
