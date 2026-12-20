@@ -6,6 +6,7 @@ import com.moulberry.flashback.Flashback;
 import com.moulberry.flashback.FramebufferUtils;
 import com.moulberry.flashback.editor.ui.windows.RenderCameraWindow;
 import com.moulberry.flashback.editor.ui.windows.TimelineWindow;
+import com.moulberry.flashback.ext.WindowExt;
 import com.moulberry.flashback.keyframe.change.KeyframeChange;
 import com.moulberry.flashback.keyframe.change.KeyframeChangeCameraPosition;
 import com.moulberry.flashback.keyframe.change.KeyframeChangeCameraPositionOrbit;
@@ -40,6 +41,14 @@ public class DualCamera {
     public static boolean enabled = true;
     /** Whether to actually render the render-camera preview every frame (costs a second world render). */
     public static boolean livePreview = true;
+
+    /** Pixels drawn for one pixel of the preview window, in each direction. Scaled down smoothly, so edges are clean. */
+    private static final int SUPERSAMPLING = 2;
+    private static final int MAX_PIXELS = 1920 * 1080;
+
+    // Where the render camera view is drawn, instead of the targets of the free view. Their own, so neither is resized every frame.
+    private static RenderTarget previewMain = null;
+    private static RenderTarget previewOutline = null;
 
     private static RenderTarget renderTarget = null;
     private static boolean renderTargetValid = false;
@@ -88,6 +97,14 @@ public class DualCamera {
         editorState.applyKeyframes(capture, tick);
         com.moulberry.flashback.visuals.SpectateCamera.setHiddenInRenderView(capture.hiddenEntity);
         return capture.position != null;
+    }
+
+    /** Shape of the render camera view: the chosen one (e.g. 9:16), or the one of the free view. */
+    private static float getAspectRatio(EditorState editorState, float freeViewAspectRatio) {
+        if (editorState.replayVisuals.sizing == com.moulberry.flashback.combo_options.Sizing.CHANGE_ASPECT_RATIO) {
+            return editorState.replayVisuals.changeAspectRatio.aspectRatio();
+        }
+        return freeViewAspectRatio;
     }
 
     /**
@@ -149,7 +166,16 @@ public class DualCamera {
             return;
         }
 
-        RenderTarget mainTarget = minecraft.gameRenderer.mainRenderTarget();
+        RenderTarget freeMain = minecraft.gameRenderer.mainRenderTarget();
+        RenderTarget freeOutline = minecraft.levelRenderer.entityOutlineTarget;
+
+        // As many pixels as the preview shows, whatever the size of the free view next to it
+        float aspect = getAspectRatio(editorState, (float) freeMain.width / Math.max(1, freeMain.height));
+        float previewHeight = RenderCameraWindow.getImageHeight() > 0 ? RenderCameraWindow.getImageHeight() : freeMain.height;
+        double scale = Math.min(SUPERSAMPLING, Math.sqrt(MAX_PIXELS / Math.max(1.0, (double) previewHeight * previewHeight * aspect)));
+        int width = Math.max(16, (int) Math.round(previewHeight * aspect * scale));
+        int height = Math.max(16, (int) Math.round(previewHeight * scale));
+        WindowExt window = (WindowExt) (Object) minecraft.getWindow();
 
         // Save free camera state
         double x = player.getX(), y = player.getY(), z = player.getZ();
@@ -170,6 +196,12 @@ public class DualCamera {
 
         renderingSecondary = true;
         try {
+            previewMain = FramebufferUtils.resizeOrCreateFramebuffer(previewMain, width, height, true);
+            previewOutline = FramebufferUtils.resizeOrCreateFramebuffer(previewOutline, width, height, true);
+            minecraft.gameRenderer.mainRenderTarget = previewMain;
+            minecraft.levelRenderer.entityOutlineTarget = previewOutline;
+            window.flashback$setPreviewSize(width, height);
+
             // Move to the render camera
             player.snapTo(capture.position.x, capture.position.y, capture.position.z, (float) capture.yaw, (float) capture.pitch);
             player.setOldPosAndRot();
@@ -190,14 +222,17 @@ public class DualCamera {
             RenderSystem.executePendingTasks();
             minecraft.gameRenderer.render(deltaTracker, true);
 
-            renderTarget = FramebufferUtils.resizeOrCreateFramebuffer(renderTarget, mainTarget.width, mainTarget.height, false);
-            FramebufferUtils.copyOpaque(mainTarget.getColorTextureView(), renderTarget);
+            renderTarget = FramebufferUtils.resizeOrCreateFramebuffer(renderTarget, width, height, false);
+            FramebufferUtils.copyOpaque(previewMain.getColorTextureView(), renderTarget);
             renderTargetValid = true;
         } catch (Throwable t) {
             Flashback.LOGGER.error("Dual camera: failed to render the render camera view, turning live preview off", t);
             livePreview = false;
         } finally {
             renderingSecondary = false;
+            minecraft.gameRenderer.mainRenderTarget = freeMain;
+            minecraft.levelRenderer.entityOutlineTarget = freeOutline;
+            window.flashback$setPreviewSize(-1, -1);
 
             // Restore free camera state
             player.setPos(x, y, z);

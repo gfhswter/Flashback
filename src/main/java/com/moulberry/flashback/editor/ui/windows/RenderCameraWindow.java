@@ -25,7 +25,13 @@ public class RenderCameraWindow {
 
     private static boolean visibleLastFrame = false;
     private static int lastDockId = 0;
+    private static float imageHeightPixels = 0;
     private static int requestDock = -1; // -1 = nothing, 0 = undock, >0 = dock into that node
+
+    /** Height of the picture as last shown, in pixels; 0 when there was none yet. */
+    public static float getImageHeight() {
+        return imageHeightPixels;
+    }
 
     public static boolean isVisible() {
         return visibleLastFrame;
@@ -146,35 +152,21 @@ public class RenderCameraWindow {
         GpuTextureView view = renderTarget == null ? null : renderTarget.getColorTextureView();
 
         if (DualCamera.enabled && DualCamera.livePreview && view != null && !view.isClosed()) {
-            // Keep the free view's aspect ratio (the render target has the same size), letterbox the rest
-            float targetAspect = (float) renderTarget.width / Math.max(1, renderTarget.height);
-            float aspect = targetAspect;
-            // With a changed aspect ratio (e.g. 9:16) show only the part that ends up in the video
-            float u0 = 0, u1 = 1, v0 = 1, v1 = 0;
-            if (editorState != null && editorState.replayVisuals.sizing == com.moulberry.flashback.combo_options.Sizing.CHANGE_ASPECT_RATIO) {
-                aspect = editorState.replayVisuals.changeAspectRatio.aspectRatio();
-                if (aspect < targetAspect) {
-                    float keep = aspect / targetAspect;
-                    u0 = (1 - keep) / 2;
-                    u1 = 1 - u0;
-                } else if (aspect > targetAspect) {
-                    float keep = targetAspect / aspect;
-                    v1 = (1 - keep) / 2;
-                    v0 = 1 - v1;
-                }
-            }
+            // The render target has the shape of the video already, letterbox the rest
+            float aspect = (float) renderTarget.width / Math.max(1, renderTarget.height);
             float imageWidth = availableX;
             float imageHeight = imageWidth / aspect;
             if (imageHeight > availableY) {
                 imageHeight = availableY;
                 imageWidth = imageHeight * aspect;
             }
+            imageHeightPixels = imageHeight;
             float imageX = startX + (availableX - imageWidth) / 2;
             float imageY = startY + (availableY - imageHeight) / 2;
 
             long textureId = ReplayUI.imguiRenderer.getTextureId(view);
             // Render targets are stored bottom-up, flip V
-            drawList.addImage(textureId, imageX, imageY, imageX + imageWidth, imageY + imageHeight, u0, v0, u1, v1);
+            drawList.addImage(textureId, imageX, imageY, imageX + imageWidth, imageY + imageHeight, 0, 1, 1, 0);
             if (TimelineWindow.filmIsInGap()) {
                 // The empty room between two pieces of the film: black, as in the render
                 drawList.addRectFilled(imageX, imageY, imageX + imageWidth, imageY + imageHeight, 0xFF000000);

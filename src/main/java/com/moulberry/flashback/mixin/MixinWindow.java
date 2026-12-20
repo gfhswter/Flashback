@@ -61,6 +61,40 @@ public abstract class MixinWindow implements WindowExt {
     @Unique
     private int overrideFramebufferHeight = -1;
 
+    @Unique
+    private int previewWidth = -1;
+    @Unique
+    private int previewHeight = -1;
+    @Unique
+    private int guiScaleBeforePreview = -1;
+    @Unique
+    private int guiScaledWidthBeforePreview = -1;
+    @Unique
+    private int guiScaledHeightBeforePreview = -1;
+
+    @Override
+    public void flashback$setPreviewSize(int width, int height) {
+        if (width > 0 && height > 0) {
+            if (this.previewWidth == -1) {
+                this.guiScaleBeforePreview = this.guiScale;
+                this.guiScaledWidthBeforePreview = this.guiScaledWidth;
+                this.guiScaledHeightBeforePreview = this.guiScaledHeight;
+            }
+            this.previewWidth = width;
+            this.previewHeight = height;
+            // The interface keeps its size on the picture
+            this.guiScale = Math.max(1, Math.round((float) height / Math.max(1, this.guiScaledHeightBeforePreview)));
+            this.guiScaledWidth = (int) Math.ceil((double) width / this.guiScale);
+            this.guiScaledHeight = (int) Math.ceil((double) height / this.guiScale);
+        } else if (this.previewWidth != -1) {
+            this.previewWidth = -1;
+            this.previewHeight = -1;
+            this.guiScale = this.guiScaleBeforePreview;
+            this.guiScaledWidth = this.guiScaledWidthBeforePreview;
+            this.guiScaledHeight = this.guiScaledHeightBeforePreview;
+        }
+    }
+
     @Override
     public void flashback$updateScaledFramebuffer(boolean callFramebufferSizeChanged) {
         int lastWidth = this.overrideFramebufferWidth;
@@ -83,7 +117,7 @@ public abstract class MixinWindow implements WindowExt {
 
     @Inject(method = "getWidth", at=@At("HEAD"), cancellable = true)
     public void getWidth(CallbackInfoReturnable<Integer> cir) {
-        int width = this.overrideFramebufferWidth;
+        int width = this.previewWidth != -1 ? this.previewWidth : this.overrideFramebufferWidth;
         if (width != -1) {
             cir.setReturnValue(width);
         }
@@ -91,7 +125,7 @@ public abstract class MixinWindow implements WindowExt {
 
     @Inject(method = "getHeight", at=@At("HEAD"), cancellable = true)
     public void getHeight(CallbackInfoReturnable<Integer> cir) {
-        int height = this.overrideFramebufferHeight;
+        int height = this.previewHeight != -1 ? this.previewHeight : this.overrideFramebufferHeight;
         if (height != -1) {
             cir.setReturnValue(height);
         }
