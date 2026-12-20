@@ -175,6 +175,10 @@ public class RenderCameraWindow {
             long textureId = ReplayUI.imguiRenderer.getTextureId(view);
             // Render targets are stored bottom-up, flip V
             drawList.addImage(textureId, imageX, imageY, imageX + imageWidth, imageY + imageHeight, u0, v0, u1, v1);
+            if (TimelineWindow.filmIsInGap()) {
+                // The empty room between two pieces of the film: black, as in the render
+                drawList.addRectFilled(imageX, imageY, imageX + imageWidth, imageY + imageHeight, 0xFF000000);
+            }
             drawList.addRect(imageX, imageY, imageX + imageWidth, imageY + imageHeight, 0xFF2090FF, 0, 0, 2);
         } else {
             String message;

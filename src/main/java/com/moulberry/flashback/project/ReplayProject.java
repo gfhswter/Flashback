@@ -62,9 +62,9 @@ public final class ReplayProject {
             return this.cuts.cutTicks() > 0;
         }
 
-        /** How much of it is in the film. */
+        /** How much room it takes in the film: without what is cut out, with the empty room in front of its pieces. */
         public int playedTicks() {
-            return Math.max(0, this.ticks - this.cuts.cutTicks());
+            return Math.max(0, this.ticks - this.cuts.cutTicks()) + this.cuts.gapTicks();
         }
 
         public Path path() {

@@ -617,6 +617,10 @@ public class Flashback implements ModInitializer, ClientModInitializer {
             if (replayServer == null) {
                 return;
             }
+            if (!ReplayUI.isActive() && EXPORT_JOB == null && replayServer.getGapTick() >= 0) {
+                // The empty room between two pieces of the film is black, also with the editor hidden
+                graphics.fill(0, 0, graphics.guiWidth(), graphics.guiHeight(), 0xFF000000);
+            }
             if (Flashback.config.overlay.rtcOverlay) {
                 long millis = replayServer.getInterpolatedRtc();
                 if (millis != 0) {

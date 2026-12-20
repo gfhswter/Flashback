@@ -203,6 +203,15 @@ public class ReplayServer extends IntegratedServer {
     /** What is trimmed away from the recordings of the project: playback jumps over it. */
     private volatile com.moulberry.flashback.project.TimelineCuts cuts = com.moulberry.flashback.project.TimelineCuts.NONE;
     private volatile List<com.moulberry.flashback.project.RecordingCuts> recordingCuts = List.of();
+    /** The empty room between the pieces: playback waits there, and the picture is black. */
+    private volatile com.moulberry.flashback.project.TimelineGaps gaps = com.moulberry.flashback.project.TimelineGaps.NONE;
+    /** The film is in the empty room in front of this tick, -1 when it is not in any. */
+    private volatile int gapTick = -1;
+    /** How many ticks of that empty room are over. */
+    private volatile int gapElapsed = 0;
+    /** Asked for together with {@link #jumpToTick}: go into the empty room in front of that tick. */
+    private volatile int pendingGapTick = -1;
+    private volatile int pendingGapElapsed = 0;
     /**
      * Set by the export together with {@link #jumpToTick} when that jump goes over a cut: what is between is then
      * passed quietly, as when the timeline is clicked, instead of being played into the film all at once.
@@ -231,6 +240,7 @@ public class ReplayServer extends IntegratedServer {
             lengths[i] = com.moulberry.flashback.project.ReplayProject.durationOf(this.playbackSources.get(i).metadata());
         }
         this.cuts = com.moulberry.flashback.project.TimelineCuts.of(lengths, this.recordingCuts);
+        this.gaps = com.moulberry.flashback.project.TimelineGaps.of(lengths, this.recordingCuts, this.cuts);
 
         this.gamePacketHandler = new ReplayGamePacketHandler(this);
         this.configurationPacketHandler = new ReplayConfigurationPacketHandler(this);
@@ -270,6 +280,13 @@ public class ReplayServer extends IntegratedServer {
         int firstPlayed = this.cuts.skip(0);
         if (firstPlayed > 0 && firstPlayed < ticks) {
             this.jumpToTick = firstPlayed;
+        }
+        // And a film that starts with empty room starts in it
+        if (firstPlayed < ticks && this.gaps.at(firstPlayed) > 0) {
+            this.gapTick = firstPlayed;
+            this.gapElapsed = 0;
+            this.pendingGapTick = firstPlayed;
+            this.pendingGapElapsed = 0;
         }
     }
 
@@ -312,6 +329,38 @@ public class ReplayServer extends IntegratedServer {
         }
         this.recordingCuts = List.copyOf(recordingCuts);
         this.cuts = com.moulberry.flashback.project.TimelineCuts.of(lengths, this.recordingCuts);
+        this.gaps = com.moulberry.flashback.project.TimelineGaps.of(lengths, this.recordingCuts, this.cuts);
+    }
+
+    public com.moulberry.flashback.project.TimelineGaps getGaps() {
+        return this.gaps;
+    }
+
+    /** The tick the film is waiting in front of, in the empty room between two pieces; -1 when it is not in any. */
+    public int getGapTick() {
+        int pending = this.pendingGapTick;
+        if (pending >= 0 && this.jumpToTick == pending) {
+            return pending;
+        }
+        int tick = this.gapTick;
+        return tick >= 0 && this.gaps.at(tick) > 0 ? tick : -1;
+    }
+
+    /** How many ticks of the empty room the film is in are still to come. */
+    public int getGapRemaining() {
+        int pending = this.pendingGapTick;
+        if (pending >= 0 && this.jumpToTick == pending) {
+            return Math.max(0, this.gaps.at(pending) - this.pendingGapElapsed);
+        }
+        int tick = this.gapTick;
+        return tick < 0 ? 0 : Math.max(0, this.gaps.at(tick) - this.gapElapsed);
+    }
+
+    /** Into the empty room in front of this tick, with this many ticks of it over. */
+    public void goToGap(int tick, int elapsed) {
+        this.pendingGapElapsed = Math.max(0, elapsed);
+        this.pendingGapTick = tick;
+        this.jumpToTick = tick;
     }
 
     private ReplayReader useChunk(PlayableChunk chunk) {
@@ -549,6 +598,7 @@ public class ReplayServer extends IntegratedServer {
     }
 
     public void goToReplayTick(int tick) {
+        this.pendingGapTick = -1;
         this.jumpToTick = tick;
     }
 
@@ -1170,8 +1220,36 @@ public class ReplayServer extends IntegratedServer {
             this.jumpToTick = -1;
             quietly = this.quietJump;
             this.quietJump = false;
+            // Any jump leaves the empty room between two pieces, unless it was a jump into one
+            if (this.pendingGapTick == this.targetTick && this.gaps.at(this.targetTick) > 0) {
+                this.gapElapsed = this.pendingGapElapsed;
+                this.gapTick = this.targetTick;
+            } else {
+                this.gapTick = -1;
+            }
+            this.pendingGapTick = -1;
         } else if (waitingForWorld) {
             // Stays where it is
+        } else if (!this.replayPaused && this.gapTick >= 0) {
+            // Empty room between two pieces: nothing moves until it is over
+            this.gapElapsed += 1;
+            // A take that is being played over the recording has no such room: it goes straight on
+            if (this.gapElapsed >= this.gaps.at(this.gapTick) || com.moulberry.flashback.overdub.OverdubSession.isBusy()) {
+                int next = this.gapTick;
+                this.gapTick = -1;
+                if (next == this.targetTick + 1) {
+                    this.targetTick = next;
+                    normalPlayback = true;
+                } else if (next <= this.getTotalReplayTicks()) {
+                    this.targetTick = next;
+                }
+            }
+        } else if (!this.replayPaused && this.targetTick < this.getTotalReplayTicks() && Flashback.EXPORT_JOB == null
+                && !com.moulberry.flashback.overdub.OverdubSession.isBusy()
+                && this.gaps.at(this.cuts.skip(this.targetTick + 1)) > 0) {
+            // The next piece was moved away from this one: first the empty room in between
+            this.gapTick = this.cuts.skip(this.targetTick + 1);
+            this.gapElapsed = 0;
         } else if (!this.replayPaused && this.targetTick < this.getTotalReplayTicks()) {
             int next = this.cuts.skip(this.targetTick + 1);
             if (next == this.targetTick + 1) {

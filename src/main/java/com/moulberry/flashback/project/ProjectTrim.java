@@ -91,9 +91,44 @@ public final class ProjectTrim {
         return change(tick, 2);
     }
 
-    /** Everything is whole again: nothing taken out, nothing cut through. */
+    /** Everything is whole again: nothing taken out, nothing cut through. Pieces that were moved apart stay apart. */
     public static Result restoreAll() {
         return change(0, 3);
+    }
+
+    /** The pieces are pushed together again: no empty room between them. */
+    public static Result closeGaps() {
+        return change(0, 4);
+    }
+
+    /** The tick of the timeline the empty room in front of this piece is in front of. */
+    public static int gapTickOf(ReplayServer server, Piece piece) {
+        List<PlaybackSource.Segment> segments = server.getSegments();
+        if (piece.recording() >= segments.size()) {
+            return piece.from();
+        }
+        int start = segments.get(piece.recording()).startTick();
+        return TimelineGaps.tickOf(start, piece.recording(), piece.from() - start);
+    }
+
+    /** How the recordings are cut up when there is this much empty room in front of this piece. Nothing is changed. */
+    public static List<RecordingCuts> withGap(ReplayServer server, List<RecordingCuts> all, Piece piece, int length) {
+        List<PlaybackSource.Segment> segments = server.getSegments();
+        List<RecordingCuts> changed = new ArrayList<>(all);
+        if (piece.recording() < segments.size() && piece.recording() < changed.size()) {
+            PlaybackSource.Segment segment = segments.get(piece.recording());
+            changed.set(piece.recording(), changed.get(piece.recording()).withGap(piece.from() - segment.startTick(), Math.max(0, length), segment.lengthTicks()));
+        }
+        return changed;
+    }
+
+    /** Saves how the recordings are cut up right now: after the pieces were moved with the mouse. */
+    public static Result saveCurrent() {
+        ReplayServer server = Flashback.getReplayServer();
+        if (server == null) {
+            return Result.FAILED;
+        }
+        return save(server, server.getSegments(), server.getRecordingCuts()) ? Result.DONE : Result.FAILED;
     }
 
     private static Result change(int tick, int what) {
@@ -136,15 +171,17 @@ public final class ProjectTrim {
             default -> {
                 boolean any = false;
                 for (int i = 0; i < all.size(); i++) {
-                    any |= !all.get(i).isEmpty();
-                    all.set(i, RecordingCuts.NONE);
+                    int ticks = segments.get(i).lengthTicks();
+                    RecordingCuts changed = what == 3 ? all.get(i).restored(ticks) : all.get(i).withoutGaps(ticks);
+                    any |= !changed.equals(all.get(i));
+                    all.set(i, changed);
                 }
                 if (!any) {
                     return Result.NOTHING;
                 }
             }
         }
-        if (what != 3 && all.get(index).equals(before)) {
+        if (what < 3 && all.get(index).equals(before)) {
             return Result.NOTHING;
         }
 

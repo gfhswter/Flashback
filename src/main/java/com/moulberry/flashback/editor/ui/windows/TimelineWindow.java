@@ -186,6 +186,13 @@ public class TimelineWindow {
             return;
         }
 
+        if (filmIsInGap()) {
+            // The empty room between two pieces: the picture is black, as it will be in the render
+            float frameLeft = ImGui.getMainViewport().getPosX() + ReplayUI.frameX;
+            float frameTop = ImGui.getMainViewport().getPosY() + ReplayUI.frameY;
+            ImGui.getBackgroundDrawList().addRectFilled(frameLeft, frameTop, frameLeft + ReplayUI.frameWidth, frameTop + ReplayUI.frameHeight, 0xFF000000);
+        }
+
         String timestamp = ticksToTimestamp(cursorTicks);
 
         boolean hoveredBody = mouseX > x && mouseX < x + width && mouseY > y - visibleRangeRowHeight && mouseY < y + height;
@@ -265,6 +272,7 @@ public class TimelineWindow {
 
         runPendingCutAction(replayServer);
         renderCutConfirm(replayServer);
+        updatePieceDrag(replayServer);
 
         if (editingKeyframeTrack >= 0 && editingKeyframeTick >= 0) {
             for (SelectedKeyframes selectedKeyframes : selectedKeyframesList) {
@@ -291,6 +299,11 @@ public class TimelineWindow {
         timelineWidth = width - middleX;
         // With the cut pieces hidden the timeline is as long as the film: what is cut out takes no room on it
         int displayTicks = updateHiddenRanges(replayServer, totalTicks);
+        if (draggedPieceFrom >= 0 && frozenDisplayTicks > 0) {
+            // A piece is moved with the mouse: the timeline keeps its scale, so the piece stays under the mouse
+            displayTicks = frozenDisplayTicks;
+        }
+        shownDisplayTicks = displayTicks;
         float shownTicks = Math.round((editorState.zoomMax - editorState.zoomMin) * displayTicks);
 
         int targetMajorSize;
@@ -338,6 +351,18 @@ public class TimelineWindow {
         } else if (pendingStepBackwardsTicks > 0) {
             cursorTicks = Math.max(0, cursorTicks - pendingStepBackwardsTicks);
         }
+        // In the empty room between two pieces the head is that much in front of the piece that follows
+        int cursorGapBack = 0;
+        if (grabbedPlayback) {
+            int display = timelineXToDisplay(mouseX - x);
+            int gap = gapIndexAt(display);
+            if (gap >= 0) {
+                cursorGapBack = tickToDisplay(gapTicks[gap]) - display;
+            }
+        } else if (pendingStepBackwardsTicks <= 0 && replayServer.getGapTick() >= 0) {
+            cursorTicks = replayServer.getGapTick();
+            cursorGapBack = replayServer.getGapRemaining();
+        }
 
         if (grabbedPlayback && !editorScene.keyframeTracks.isEmpty()) {
             boolean isCtrlDown = ImGui.isKeyDown(GLFW.GLFW_KEY_LEFT_CONTROL) || ImGui.isKeyDown(GLFW.GLFW_KEY_RIGHT_CONTROL);
@@ -358,7 +383,7 @@ public class TimelineWindow {
             }
         }
 
-        int cursorX = replayTickToTimelineX(cursorTicks);
+        int cursorX = replayTickToTimelineX(cursorTicks) - Math.round(cursorGapBack / availableTicks * timelineWidth);
 
         zoomBarHeight = 6;
         float zoomBarWidth = width - (middleX+1);
@@ -575,7 +600,10 @@ public class TimelineWindow {
         if (shouldProcessInput) {
             int scroll = (int) Math.signum(ReplayUI.getIO().getMouseWheel());
             if (scroll != 0 && mouseX > x + middleX && mouseX < x + width && mouseY > y && mouseY < y + height) {
-                if (Keybinds.TIMELINE_ZOOM_SCROLL.areAllModifiersDown()) {
+                // Flashback 3.0: Ctrl with the wheel always zooms in on where the mouse is, Shift with the wheel moves along
+                boolean ctrlWheel = ReplayUI.isCtrlOrCmdDown() && !ReplayUI.getIO().getKeyShift() && !ReplayUI.getIO().getKeyAlt();
+                boolean shiftWheel = ReplayUI.getIO().getKeyShift() && !ReplayUI.isCtrlOrCmdDown() && !ReplayUI.getIO().getKeyAlt();
+                if (ctrlWheel || (!shiftWheel && Keybinds.TIMELINE_ZOOM_SCROLL.areAllModifiersDown())) {
                     double mousePercentage = (mouseX - (x + middleX)) / (width - middleX);
 
                     if (scroll > 0) {
@@ -592,7 +620,7 @@ public class TimelineWindow {
                         editorState.zoomMax = Math.min(1, editorState.zoomMax + zoomDelta * 0.05/0.9 * (1 - mousePercentage));
                         editorState.markDirty();
                     }
-                } else if (Keybinds.TIMELINE_MOVE_SCROLL.areAllModifiersDown()) {
+                } else if (shiftWheel || Keybinds.TIMELINE_MOVE_SCROLL.areAllModifiersDown()) {
                     if (scroll > 0) {
                         if (editorState.zoomMax >= 0.99) {
                             editorState.zoomMin += 1.0 - editorState.zoomMax;
@@ -757,7 +785,7 @@ public class TimelineWindow {
                     }
 
                     if (desiredTick > currentReplayTick) {
-                        replayServer.goToReplayTick(desiredTick);
+                        seekToMouse(replayServer, desiredTick, desiredTick != timelineXToReplayTick(mouseX - x));
                     }
 
                     replayServer.replayPaused = true;
@@ -1258,10 +1286,14 @@ public class TimelineWindow {
             selectedPieceTick = -1;
             if (mouseY < contentY) {
                 // The lane with the pieces of the recordings: a click picks the piece the buttons are about
-                int tick = Math.max(0, Math.min(totalTicks, timelineXToReplayTick(mouseX - x)));
+                int display = timelineXToDisplay(mouseX - x);
+                int tick = Math.max(0, Math.min(totalTicks, displayToTick(display)));
                 int seam = hiddenPieceAt(replayServer, mouseX);
                 if (seam >= 0) {
                     tick = seam;
+                } else if (gapIndexAt(display) >= 0) {
+                    // The empty room between two pieces
+                    return;
                 }
                 com.moulberry.flashback.project.ProjectTrim.Piece piece = com.moulberry.flashback.project.ProjectTrim.pieceAt(replayServer, tick);
                 if (piece != null) {
@@ -1271,6 +1303,14 @@ public class TimelineWindow {
                     }
                     if (rightClicked) {
                         openPiecePopup = true;
+                    } else if (leftClicked && !piece.cut() && seam < 0) {
+                        // Held and pulled sideways, the piece moves along the timeline
+                        draggedPieceFrom = piece.from();
+                        draggedPieceMouseX = mouseX;
+                        draggedPieceMoved = false;
+                        draggedPieceBefore = replayServer.getRecordingCuts();
+                        draggedTicksPerPixel = availableTicks / Math.max(1f, timelineWidth);
+                        frozenDisplayTicks = shownDisplayTicks;
                     }
                 }
                 return;
@@ -1880,7 +1920,7 @@ public class TimelineWindow {
                 }
             }
 
-            replayServer.goToReplayTick(desiredTick);
+            seekToMouse(replayServer, desiredTick, desiredTick != timelineXToReplayTick(mouseX - x));
             replayServer.replayPaused = true;
             grabbedPlayback = false;
         }
@@ -2716,17 +2756,25 @@ public class TimelineWindow {
     /** In a project: what is trimmed away from its recordings, darkened and crossed out. Playback jumps over it. */
     private static void renderCuts(ReplayServer replayServer, ImDrawList drawList) {
         var cuts = replayServer.getCuts();
-        if (cuts.isEmpty()) {
-            return;
-        }
         float left = x + middleX;
         float right = x + width;
         float top = y + timestampHeight;
         float bottom = y + height - zoomBarHeight;
+        // The empty room between pieces: nothing is filmed there
+        for (int i = 0; i < gapTicks.length; i++) {
+            float startX = Math.max(left, x + replayTickEndToTimelineX(gapTicks[i]));
+            float endX = Math.min(right, x + replayTickToTimelineX(gapTicks[i]));
+            if (endX - startX >= 1) {
+                drawList.addRectFilled(startX, top, endX, bottom, 0x90000000);
+            }
+        }
+        if (cuts.isEmpty()) {
+            return;
+        }
         float step = ReplayUI.scaleUi(9);
         for (int i = 0; i < cuts.count(); i++) {
             float startX = Math.max(left, x + replayTickToTimelineX(cuts.from(i)));
-            float endX = Math.min(right, x + replayTickToTimelineX(Math.min(cuts.to(i), replayServer.getTotalReplayTicks())));
+            float endX = Math.min(right, x + replayTickEndToTimelineX(Math.min(cuts.to(i), replayServer.getTotalReplayTicks())));
             if (endX - startX < 1) {
                 if (hideCutPieces && startX > left && startX < right) {
                     // Hidden: only the seam where the film jumps
@@ -2790,12 +2838,127 @@ public class TimelineWindow {
         }));
     }
 
+    /** The piece that is held with the mouse: its first tick, -1 when none is. */
+    private static int draggedPieceFrom = -1;
+    private static float draggedPieceMouseX = 0;
+    private static boolean draggedPieceMoved = false;
+    private static List<com.moulberry.flashback.project.RecordingCuts> draggedPieceBefore = List.of();
+    private static float draggedTicksPerPixel = 1;
+
+    private static int gapInFrontOf(ReplayServer replayServer, List<com.moulberry.flashback.project.RecordingCuts> all,
+            com.moulberry.flashback.project.ProjectTrim.Piece piece) {
+        var segments = replayServer.getSegments();
+        if (piece.recording() >= segments.size() || piece.recording() >= all.size()) {
+            return 0;
+        }
+        return all.get(piece.recording()).gapAt(piece.from() - segments.get(piece.recording()).startTick());
+    }
+
+    /**
+     * A piece is moved along the timeline with the mouse. To the right it first uses up the empty room up to the next
+     * piece and then pushes everything after it along; to the left it goes as far as the piece in front of it.
+     * What is left empty is black in the render.
+     */
+    private static void updatePieceDrag(ReplayServer replayServer) {
+        if (draggedPieceFrom < 0) {
+            return;
+        }
+        com.moulberry.flashback.project.ProjectTrim.Piece piece = null;
+        com.moulberry.flashback.project.ProjectTrim.Piece next = null;
+        for (var candidate : com.moulberry.flashback.project.ProjectTrim.pieces(replayServer)) {
+            if (candidate.cut()) {
+                continue;
+            }
+            if (piece != null) {
+                next = candidate;
+                break;
+            }
+            if (candidate.from() == draggedPieceFrom) {
+                piece = candidate;
+            }
+        }
+        if (piece == null) {
+            draggedPieceFrom = -1;
+            frozenDisplayTicks = -1;
+            return;
+        }
+
+        if (ImGui.isMouseDown(ImGuiMouseButton.Left)) {
+            float moved = mouseX - draggedPieceMouseX;
+            if (!draggedPieceMoved && Math.abs(moved) > ReplayUI.scaleUi(4)) {
+                draggedPieceMoved = true;
+                selectedPieceTick = piece.from();
+            }
+            if (!draggedPieceMoved) {
+                return;
+            }
+            int delta = Math.round(moved * draggedTicksPerPixel);
+            int snap = Math.max(1, Math.round(ReplayUI.scaleUi(6) * draggedTicksPerPixel));
+            int own = gapInFrontOf(replayServer, draggedPieceBefore, piece);
+            int after = next == null ? 0 : gapInFrontOf(replayServer, draggedPieceBefore, next);
+            int newOwn;
+            int newAfter;
+            if (delta >= 0) {
+                if (own == 0 && delta <= snap) {
+                    // Still up against the piece in front of it
+                    delta = 0;
+                } else if (after > 0 && Math.abs(after - delta) <= snap) {
+                    // Up against the next piece
+                    delta = after;
+                }
+                newOwn = own + delta;
+                newAfter = Math.max(0, after - delta);
+            } else {
+                int back = Math.min(-delta, own);
+                if (own - back <= snap) {
+                    // Up against the piece in front of it
+                    back = own;
+                }
+                newOwn = own - back;
+                newAfter = after + back;
+            }
+            var changed = com.moulberry.flashback.project.ProjectTrim.withGap(replayServer, draggedPieceBefore, piece, newOwn);
+            if (next != null) {
+                changed = com.moulberry.flashback.project.ProjectTrim.withGap(replayServer, changed, next, newAfter);
+            }
+            if (!changed.equals(replayServer.getRecordingCuts())) {
+                replayServer.setRecordingCuts(changed);
+            }
+            ImGuiHelper.drawTooltip(I18n.get("flashback.cut.move.tooltip", String.format(java.util.Locale.ROOT, "%.2f", newOwn / 20f)));
+            return;
+        }
+
+        // Let go: what it is now is saved, as one step that can be undone
+        draggedPieceFrom = -1;
+        frozenDisplayTicks = -1;
+        if (!draggedPieceMoved) {
+            return;
+        }
+        List<com.moulberry.flashback.project.RecordingCuts> before = draggedPieceBefore;
+        List<com.moulberry.flashback.project.RecordingCuts> after = replayServer.getRecordingCuts();
+        if (after.equals(before)) {
+            return;
+        }
+        if (com.moulberry.flashback.project.ProjectTrim.saveCurrent() != com.moulberry.flashback.project.ProjectTrim.Result.DONE) {
+            replayServer.setRecordingCuts(before);
+            ReplayUI.setInfoOverlayShort(I18n.get("flashback.cut.failed"));
+            return;
+        }
+        upgradeToSceneWrite();
+        editorScene.push(new EditorSceneHistoryEntry(
+            List.of(new EditorSceneHistoryAction.SetRecordingCuts(before)),
+            List.of(new EditorSceneHistoryAction.SetRecordingCuts(after)),
+            I18n.get("flashback.cut.history.move")));
+        editorState.markDirty();
+    }
+
     private static final int CUT_NONE = 0;
     private static final int CUT_SPLIT = 1;
     private static final int CUT_REMOVE_OR_RESTORE = 2;
     private static final int CUT_RESTORE_ALL = 3;
     private static final int CUT_UNDO = 4;
     private static final int CUT_REDO = 5;
+    private static final int CUT_CLOSE_GAPS = 6;
 
     /** What a button or a menu asked for. Done in the next frame of the timeline, where the history can be written. */
     private static int pendingCutAction = CUT_NONE;
@@ -2869,6 +3032,8 @@ public class TimelineWindow {
                 confirmCutAction = CUT_RESTORE_ALL;
                 openCutConfirm = true;
             }
+            case CUT_CLOSE_GAPS -> cutWithHistory(replayServer, com.moulberry.flashback.project.ProjectTrim::closeGaps,
+                "flashback.cut.close_gaps.done", "flashback.cut.close_gaps.nothing", "flashback.cut.history.close_gaps");
             case CUT_UNDO -> {
                 upgradeToSceneWrite();
                 editorScene.undo(ReplayUI::setInfoOverlayShort);
@@ -2952,6 +3117,9 @@ public class TimelineWindow {
         if (ImGui.menuItem(I18n.get("flashback.cut.restore_all") + "##CutRestoreAll")) {
             restoreAllPieces();
         }
+        if (ImGui.menuItem(I18n.get("flashback.cut.close_gaps") + "##CutCloseGaps")) {
+            pendingCutAction = CUT_CLOSE_GAPS;
+        }
         ImGui.separator();
         if (ImGui.menuItem(I18n.get("flashback.cut.undo") + "##CutUndo", "Ctrl+Z")) {
             pendingCutAction = CUT_UNDO;
@@ -3028,9 +3196,32 @@ public class TimelineWindow {
         float seamHalf = ReplayUI.scaleUi(4);
         List<float[]> seams = new ArrayList<>();
 
+        // The empty room between pieces: black, as it is in the render
+        var gaps = replayServer.getGaps();
+        for (int i = 0; i < gapTicks.length; i++) {
+            float endX = x + replayTickToTimelineX(gapTicks[i]);
+            float startX = x + replayTickEndToTimelineX(gapTicks[i]);
+            if (endX <= left || startX >= right || endX - startX < 2) {
+                continue;
+            }
+            float a = Math.max(startX, left - 8) + 1;
+            float b = Math.max(a + 1, Math.min(endX, right + 8) - 1);
+            drawList.addRectFilled(a, top, b, bottom, 0xFF000000, 3);
+            drawList.addRect(a, top, b, bottom, 0xFF3A3A44, 3);
+            String label = String.format(java.util.Locale.ROOT, "%.1f s", gapLengths[i] / 20f);
+            float labelWidth = ImGuiHelper.calcTextWidth(label);
+            if (b - a > labelWidth + 10) {
+                drawList.addText((a + b - labelWidth) / 2, textY, 0xFF8A8A94, label);
+            }
+            if (laneHovered && draggedPieceFrom < 0 && mouseX >= startX && mouseX < endX) {
+                ImGuiHelper.drawTooltip(I18n.get("flashback.cut.gap.tooltip"));
+            }
+        }
+
         for (var piece : com.moulberry.flashback.project.ProjectTrim.pieces(replayServer)) {
-            float startX = x + replayTickToTimelineX(piece.from());
-            float endX = x + replayTickToTimelineX(piece.to());
+            int gapTick = com.moulberry.flashback.project.ProjectTrim.gapTickOf(replayServer, piece);
+            float startX = x + replayTickToTimelineX(!piece.cut() && gaps.at(gapTick) > 0 ? Math.max(piece.from(), gapTick) : piece.from());
+            float endX = x + replayTickEndToTimelineX(piece.to());
             if (hidden && piece.cut()) {
                 // Hidden: a small mark on the seam, which can be clicked to get the piece back
                 if (startX > left - seamHalf && startX < right + seamHalf) {
@@ -3044,7 +3235,7 @@ public class TimelineWindow {
             }
             float a = Math.max(startX, left - 8) + 1;
             float b = Math.max(a + 1, Math.min(endX, right + 8) - 1);
-            boolean hovered = laneHovered && hoveredSeam < 0 && mouseX >= startX && mouseX < endX;
+            boolean hovered = laneHovered && hoveredSeam < 0 && mouseX >= startX && mouseX < endX && draggedPieceFrom < 0;
             boolean selected = selectedPieceTick >= piece.from() && selectedPieceTick < piece.to();
             boolean underHead = selectedPieceTick < 0 && headTick >= piece.from() && headTick < piece.to();
             int colour = (piece.recording() & 1) == 0 ? 0x3FA9ED : 0xFFAA55;
@@ -3108,7 +3299,9 @@ public class TimelineWindow {
         drawList.pushClipRect(left, y, right, y + height, true);
         for (int i = 0; i < segments.size(); i++) {
             var segment = segments.get(i);
-            float startX = x + replayTickToTimelineX(segment.startTick());
+            // With empty room in front of it the recording starts after that room, and ends in front of the next room
+            int gapTick = com.moulberry.flashback.project.TimelineGaps.tickOf(segment.startTick(), i, 0);
+            float startX = x + replayTickToTimelineX(replayServer.getGaps().at(gapTick) > 0 ? gapTick : segment.startTick());
             float endX = x + replayTickToTimelineX(segment.endTick());
             if (endX <= left || startX >= right) {
                 continue;
@@ -3337,9 +3530,28 @@ public class TimelineWindow {
     /** What is hidden on the timeline in this frame: from, to, from, to, ... in ticks of the replay. */
     private static int[] hiddenRanges = new int[0];
 
+    /** The empty room between the pieces in this frame: the tick of the replay it is in front of, and how long it is. */
+    private static int[] gapTicks = new int[0];
+    private static int[] gapLengths = new int[0];
+    /** The length of the timeline as it is shown, and the same kept still while a piece is moved with the mouse. */
+    private static int shownDisplayTicks = 1;
+    private static int frozenDisplayTicks = -1;
+
     /** @return the length of the timeline as it is shown */
     private static int updateHiddenRanges(ReplayServer replayServer, int totalTicks) {
         var cuts = replayServer.getCuts();
+        var gaps = replayServer.getGaps();
+        int[] ticks = new int[gaps.count()];
+        int[] lengths = new int[gaps.count()];
+        int room = 0;
+        for (int i = 0; i < ticks.length; i++) {
+            ticks[i] = Math.min(totalTicks, gaps.tick(i));
+            lengths[i] = gaps.length(i);
+            room += lengths[i];
+        }
+        gapTicks = ticks;
+        gapLengths = lengths;
+        totalTicks += room;
         if (!hideCutPieces || cuts.isEmpty()) {
             hiddenRanges = new int[0];
             return totalTicks;
@@ -3347,8 +3559,8 @@ public class TimelineWindow {
         int[] ranges = new int[cuts.count() * 2];
         int hidden = 0;
         for (int i = 0; i < cuts.count(); i++) {
-            ranges[i * 2] = Math.min(totalTicks, cuts.from(i));
-            ranges[i * 2 + 1] = Math.min(totalTicks, cuts.to(i));
+            ranges[i * 2] = Math.min(totalTicks - room, cuts.from(i));
+            ranges[i * 2 + 1] = Math.min(totalTicks - room, cuts.to(i));
             hidden += ranges[i * 2 + 1] - ranges[i * 2];
         }
         hiddenRanges = ranges;
@@ -3368,19 +3580,89 @@ public class TimelineWindow {
                 break;
             }
         }
-        return tick - removed;
+        int added = 0;
+        for (int i = 0; i < gapTicks.length && gapTicks[i] <= tick; i++) {
+            added += gapLengths[i];
+        }
+        return tick - removed + added;
     }
 
-    /** The tick of the replay that is shown at this place of the timeline: at a seam the first one after it. */
-    private static int displayToTick(int display) {
-        int removed = 0;
-        for (int i = 0; i < hiddenRanges.length; i += 2) {
-            if (display < hiddenRanges[i] - removed) {
-                break;
+    /** Where something that ends with this tick ends on the timeline: in front of the empty room that may follow. */
+    private static int tickEndToDisplay(int tick) {
+        int display = tickToDisplay(tick);
+        for (int i = 0; i < gapTicks.length; i++) {
+            if (gapTicks[i] == tick) {
+                display -= gapLengths[i];
             }
-            removed += hiddenRanges[i + 1] - hiddenRanges[i];
         }
-        return display + removed;
+        return display;
+    }
+
+    /**
+     * The tick of the replay that is shown at this place of the timeline: at a seam the first one after it, in the
+     * empty room between two pieces the first one of the piece that follows.
+     */
+    private static int displayToTick(int display) {
+        int shift = 0;
+        int hidden = 0;
+        int gap = 0;
+        while (hidden < hiddenRanges.length || gap < gapTicks.length) {
+            if (gap >= gapTicks.length || (hidden < hiddenRanges.length && hiddenRanges[hidden] < gapTicks[gap])) {
+                if (display < hiddenRanges[hidden] + shift) {
+                    break;
+                }
+                shift -= hiddenRanges[hidden + 1] - hiddenRanges[hidden];
+                hidden += 2;
+            } else {
+                if (display < gapTicks[gap] + shift) {
+                    break;
+                }
+                if (display < gapTicks[gap] + shift + gapLengths[gap]) {
+                    return gapTicks[gap];
+                }
+                shift += gapLengths[gap];
+                gap += 1;
+            }
+        }
+        return display - shift;
+    }
+
+    /** The empty room that is at this place of the timeline: its index, -1 when there is a piece. */
+    private static int gapIndexAt(int display) {
+        for (int i = 0; i < gapTicks.length; i++) {
+            int end = tickToDisplay(gapTicks[i]);
+            if (display >= end - gapLengths[i] && display < end) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int timelineXToDisplay(float x) {
+        float relativeX = x - timelineOffset;
+        float amount = Math.max(0, Math.min(1, relativeX/timelineWidth));
+        return minTicks + Math.round(amount * availableTicks);
+    }
+
+    private static int replayTickEndToTimelineX(int tick) {
+        return timelineOffset + (int) ((tickEndToDisplay(tick) - minTicks) / availableTicks * timelineWidth);
+    }
+
+    /** The playback head goes where the mouse is: into the empty room between two pieces when it is over one. */
+    private static void seekToMouse(ReplayServer replayServer, int desiredTick, boolean snapped) {
+        int display = timelineXToDisplay(mouseX - x);
+        int gap = snapped ? -1 : gapIndexAt(display);
+        if (gap >= 0) {
+            replayServer.goToGap(gapTicks[gap], display - (tickToDisplay(gapTicks[gap]) - gapLengths[gap]));
+        } else {
+            replayServer.goToReplayTick(desiredTick);
+        }
+    }
+
+    /** The film is in the empty room between two pieces: the picture is black there. */
+    public static boolean filmIsInGap() {
+        ReplayServer replayServer = Flashback.getReplayServer();
+        return replayServer != null && Flashback.EXPORT_JOB == null && replayServer.getGapTick() >= 0;
     }
 
     private static int firstShownTick() {

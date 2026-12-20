@@ -14,18 +14,70 @@ import java.util.TreeSet;
  *
  * @param cuts the pieces that are taken out of the film: from, to, from, to, ... in order, never touching
  * @param splits where the recording is cut through without anything being taken out yet, in order
+ * @param gaps empty room in the film in front of a piece, black in the render: the first tick of the piece and how many
+ *             ticks of nothing come before it, tick, length, tick, length, ... in order
  */
-public record RecordingCuts(List<Integer> cuts, List<Integer> splits) {
+public record RecordingCuts(List<Integer> cuts, List<Integer> splits, List<Integer> gaps) {
 
-    public static final RecordingCuts NONE = new RecordingCuts(List.of(), List.of());
+    public static final RecordingCuts NONE = new RecordingCuts(List.of(), List.of(), List.of());
 
     public RecordingCuts {
         cuts = List.copyOf(cuts);
         splits = List.copyOf(splits);
+        gaps = List.copyOf(gaps);
+    }
+
+    public RecordingCuts(List<Integer> cuts, List<Integer> splits) {
+        this(cuts, splits, List.of());
     }
 
     public boolean isEmpty() {
-        return this.cuts.isEmpty() && this.splits.isEmpty();
+        return this.cuts.isEmpty() && this.splits.isEmpty() && this.gaps.isEmpty();
+    }
+
+    /** How many ticks of empty room are in front of its pieces. */
+    public int gapTicks() {
+        int ticks = 0;
+        for (int i = 0; i + 1 < this.gaps.size(); i += 2) {
+            ticks += this.gaps.get(i + 1);
+        }
+        return ticks;
+    }
+
+    /** The empty room in front of the piece that starts at this tick. */
+    public int gapAt(int tick) {
+        for (int i = 0; i + 1 < this.gaps.size(); i += 2) {
+            if (this.gaps.get(i) == tick) {
+                return this.gaps.get(i + 1);
+            }
+        }
+        return 0;
+    }
+
+    /** This much empty room in front of the piece that starts at this tick; 0 closes it up. */
+    public RecordingCuts withGap(int tick, int length, int ticks) {
+        List<Integer> gaps = new ArrayList<>();
+        for (int i = 0; i + 1 < this.gaps.size(); i += 2) {
+            if (this.gaps.get(i) != tick) {
+                gaps.add(this.gaps.get(i));
+                gaps.add(this.gaps.get(i + 1));
+            }
+        }
+        if (length > 0) {
+            gaps.add(tick);
+            gaps.add(length);
+        }
+        return build(ranges(this.cuts), this.splits, gaps, ticks);
+    }
+
+    /** The pieces pushed together again. */
+    public RecordingCuts withoutGaps(int ticks) {
+        return build(ranges(this.cuts), this.splits, List.of(), ticks);
+    }
+
+    /** Everything back in the film and in one piece. The pieces that were moved apart stay where they are. */
+    public RecordingCuts restored(int ticks) {
+        return build(new ArrayList<>(), List.of(), this.gaps, ticks);
     }
 
     /** How many ticks are taken out. */
@@ -39,7 +91,7 @@ public record RecordingCuts(List<Integer> cuts, List<Integer> splits) {
 
     /** The same, made to fit a recording of this length: in order, merged, nothing outside of it. */
     public RecordingCuts fitted(int ticks) {
-        return build(ranges(this.cuts), this.splits, ticks);
+        return build(ranges(this.cuts), this.splits, this.gaps, ticks);
     }
 
     private static List<int[]> ranges(List<Integer> flat) {
@@ -50,7 +102,7 @@ public record RecordingCuts(List<Integer> cuts, List<Integer> splits) {
         return ranges;
     }
 
-    private static RecordingCuts build(List<int[]> ranges, Iterable<Integer> splits, int ticks) {
+    private static RecordingCuts build(List<int[]> ranges, List<Integer> splits, List<Integer> gaps, int ticks) {
         List<int[]> sorted = new ArrayList<>();
         for (int[] range : ranges) {
             int from = Math.max(0, Math.min(ticks, range[0]));
@@ -74,8 +126,30 @@ public record RecordingCuts(List<Integer> cuts, List<Integer> splits) {
             flat.add(range[0]);
             flat.add(range[1]);
         }
+        // Empty room is always in front of something that is played: over a piece that is taken out it moves to the
+        // next one, and the recording is cut through where it is
+        java.util.TreeMap<Integer, Integer> room = new java.util.TreeMap<>();
+        for (int i = 0; i + 1 < gaps.size(); i += 2) {
+            int tick = Math.max(0, gaps.get(i));
+            int length = gaps.get(i + 1);
+            for (int[] range : merged) {
+                if (tick >= range[0] && tick < range[1]) {
+                    tick = range[1];
+                }
+            }
+            if (length > 0 && tick < ticks) {
+                room.merge(tick, length, Integer::sum);
+            }
+        }
+        List<Integer> flatGaps = new ArrayList<>();
+        List<Integer> allSplits = new ArrayList<>(splits);
+        for (var entry : room.entrySet()) {
+            flatGaps.add(entry.getKey());
+            flatGaps.add(entry.getValue());
+            allSplits.add(entry.getKey());
+        }
         TreeSet<Integer> kept = new TreeSet<>();
-        for (int split : splits) {
+        for (int split : allSplits) {
             if (split <= 0 || split >= ticks) {
                 continue;
             }
@@ -91,24 +165,24 @@ public record RecordingCuts(List<Integer> cuts, List<Integer> splits) {
                 kept.add(split);
             }
         }
-        if (flat.isEmpty() && kept.isEmpty()) {
+        if (flat.isEmpty() && kept.isEmpty() && flatGaps.isEmpty()) {
             return NONE;
         }
-        return new RecordingCuts(flat, new ArrayList<>(kept));
+        return new RecordingCuts(flat, new ArrayList<>(kept), flatGaps);
     }
 
     /** Cut through at this tick: the tick itself is the first one of the piece to the right. */
     public RecordingCuts withSplit(int tick, int ticks) {
         List<Integer> splits = new ArrayList<>(this.splits);
         splits.add(tick);
-        return build(ranges(this.cuts), splits, ticks);
+        return build(ranges(this.cuts), splits, this.gaps, ticks);
     }
 
     /** These ticks are taken out of the film. */
     public RecordingCuts withCut(int from, int to, int ticks) {
         List<int[]> ranges = ranges(this.cuts);
         ranges.add(new int[]{from, to});
-        return build(ranges, this.splits, ticks);
+        return build(ranges, this.splits, this.gaps, ticks);
     }
 
     /** These ticks are back in the film. They stay a piece of their own, so they can be taken out again with a click. */
@@ -129,7 +203,7 @@ public record RecordingCuts(List<Integer> cuts, List<Integer> splits) {
         List<Integer> splits = new ArrayList<>(this.splits);
         splits.add(from);
         splits.add(to);
-        return build(ranges, splits, ticks);
+        return build(ranges, splits, this.gaps, ticks);
     }
 
     /**
@@ -195,6 +269,16 @@ public record RecordingCuts(List<Integer> cuts, List<Integer> splits) {
             }
             json.add("splits", array);
         }
+        if (!this.gaps.isEmpty()) {
+            JsonArray array = new JsonArray();
+            for (int i = 0; i + 1 < this.gaps.size(); i += 2) {
+                JsonArray gap = new JsonArray();
+                gap.add(this.gaps.get(i));
+                gap.add(this.gaps.get(i + 1));
+                array.add(gap);
+            }
+            json.add("gaps", array);
+        }
     }
 
     /** Also reads the trimming of the first version: ticks cut from the start and from the end. */
@@ -213,6 +297,14 @@ public record RecordingCuts(List<Integer> cuts, List<Integer> splits) {
                     splits.add(element.getAsInt());
                 }
             }
+            List<Integer> gaps = new ArrayList<>();
+            if (json.has("gaps")) {
+                for (JsonElement element : json.getAsJsonArray("gaps")) {
+                    JsonArray gap = element.getAsJsonArray();
+                    gaps.add(gap.get(0).getAsInt());
+                    gaps.add(gap.get(1).getAsInt());
+                }
+            }
             int trimStart = json.has("trimStart") ? json.get("trimStart").getAsInt() : 0;
             int trimEnd = json.has("trimEnd") ? json.get("trimEnd").getAsInt() : 0;
             if (trimStart > 0) {
@@ -221,7 +313,7 @@ public record RecordingCuts(List<Integer> cuts, List<Integer> splits) {
             if (trimEnd > 0) {
                 ranges.add(new int[]{ticks - trimEnd, ticks});
             }
-            RecordingCuts cuts = build(ranges, splits, ticks);
+            RecordingCuts cuts = build(ranges, splits, gaps, ticks);
             // Something of it must be left
             return cuts.cutTicks() >= ticks ? NONE : cuts;
         } catch (Exception e) {

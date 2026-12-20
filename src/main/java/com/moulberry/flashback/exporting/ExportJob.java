@@ -351,6 +351,11 @@ public class ExportJob {
         com.moulberry.flashback.project.TimelineCuts cuts = replayServer.getCuts();
         List<TickInfo> ticks = withoutCuts(calculateTicks(this.settings.editorState(), this.settings.startTick(), this.settings.endTick(),
             this.settings.framerate()), this.settings.startTick(), cuts);
+        // Where the pieces of the film were moved apart there is nothing: black frames, and silence
+        if (!this.settings.depthMap()) {
+            ticks = withGaps(ticks, this.settings.startTick(), replayServer.getGaps(), cuts.skip(0), this.settings.framerate());
+        }
+        boolean warmedUp = false;
         int lastTargetServerTick = -1;
 
         int clientTickCount = 0;
@@ -364,6 +369,38 @@ public class ExportJob {
             TickInfo tickInfo = ticks.get(tickIndex);
             boolean frozen = tickInfo.frozen;
             this.currentTickDouble = tickInfo.serverTick;
+
+            if (tickInfo.black) {
+                // Empty room between two pieces of the film: the replay stands still, the frame is black and silent
+                RenderTarget blackTarget = mc.gameRenderer.mainRenderTarget();
+                boolean cube = this.settings.projection() == ExportProjection.CUBE_MAP || this.settings.projection() == ExportProjection.EQUIRECTANGULAR;
+                for (int i = 0; i < (cube ? 6 : 1); i++) {
+                    SaveableFramebuffer saveable = downloader.take();
+                    FramebufferUtils.clear(blackTarget, BLACK_CLEAR_COLOUR);
+                    FloatBuffer audioBuffer = null;
+                    if (this.settings.recordAudio() && i == 0) {
+                        audioSamples += 48000 / this.settings.framerate();
+                        int renderSamples = (int) audioSamples;
+                        audioSamples -= renderSamples;
+                        int channels = this.settings.stereoAudio() ? 2 : 1;
+                        // Zeroes: nothing is asked from the sound engine, so what was sounding goes on after the gap
+                        audioBuffer = ByteBuffer.allocateDirect(renderSamples * 4 * channels).order(ByteOrder.nativeOrder()).asFloatBuffer();
+                    }
+                    saveable.audioBuffer = audioBuffer;
+                    downloader.startDownload(blackTarget, saveable, this.settings.ssaa());
+                }
+                submitDownloadedFrames(videoWriter, downloader, false);
+                this.shouldChangeFramebufferSize = false;
+                boolean cancelBlack = finishFrameNormal(blackTarget, tickIndex, ticks.size());
+                this.shouldChangeFramebufferSize = true;
+                if (cancelBlack) {
+                    ExportJobQueue.drainingQueue = false;
+                    break;
+                }
+                continue;
+            }
+            boolean warmUp = !warmedUp;
+            warmedUp = true;
             int targetServerTick = this.settings.startTick() + (int) currentTickDouble;
 
             float deltaTicksFloat = (float)(tickInfo.clientTick - lastClientTickDouble);
@@ -430,7 +467,7 @@ public class ExportJob {
 
             long pauseScreenStart = System.currentTimeMillis();
             int additionalDummyFrames = this.extraDummyFrames;
-            if (tickIndex == 0) {
+            if (warmUp) {
                 additionalDummyFrames = Math.max(this.extraDummyFrames, 60);
             } else if (segmentChanged) {
                 additionalDummyFrames = Math.max(this.extraDummyFrames, 20);
@@ -459,7 +496,7 @@ public class ExportJob {
 
                 if (overlayOrScreen) {
                     finishFrame(renderTarget, new ArrayList<>(List.of("Waiting for overlay to disappear")), true, false);
-                } else if (tickIndex == 0) {
+                } else if (warmUp) {
                     finishFrame(renderTarget, new ArrayList<>(List.of("Warming up... " + Math.max(0, 60 - additionalDummyFrames) + "/60")), true, false);
                 } else {
                     finishHiddenFrame();
@@ -1204,7 +1241,50 @@ public class ExportJob {
         }
     }
 
-    private record TickInfo(double serverTick, double clientTick, boolean frozen) {}
+    private static final Vector4f BLACK_CLEAR_COLOUR = new Vector4f(0, 0, 0, 1);
+
+    /** @param black nothing of the replay is shown: a black frame, for the empty room between two pieces of the film */
+    private record TickInfo(double serverTick, double clientTick, boolean frozen, boolean black) {
+        TickInfo(double serverTick, double clientTick, boolean frozen) {
+            this(serverTick, clientTick, frozen, false);
+        }
+    }
+
+    /**
+     * Adds the black frames for the empty room between the pieces of the film. The room in front of a tick is in the
+     * film when the film passes into that tick, and also when the film starts with it.
+     */
+    private static List<TickInfo> withGaps(List<TickInfo> ticks, int startTick, com.moulberry.flashback.project.TimelineGaps gaps,
+            int firstPlayedTick, double fps) {
+        if (gaps.isEmpty() || ticks.isEmpty()) {
+            return ticks;
+        }
+        List<TickInfo> all = new ArrayList<>();
+        int last = Integer.MIN_VALUE;
+        double lastClientTick = 0;
+        double frames = 0;
+        for (TickInfo tick : ticks) {
+            int serverTick = startTick + (int) tick.serverTick;
+            int room;
+            if (last == Integer.MIN_VALUE) {
+                room = serverTick <= firstPlayedTick ? gaps.between(-1, serverTick) : 0;
+            } else {
+                room = serverTick > last ? gaps.between(last, serverTick) : 0;
+            }
+            if (room > 0) {
+                frames += room / 20.0 * fps;
+                int whole = (int) Math.round(frames);
+                frames -= whole;
+                for (int i = 0; i < whole; i++) {
+                    all.add(new TickInfo(tick.serverTick, lastClientTick, tick.frozen, true));
+                }
+            }
+            all.add(tick);
+            last = serverTick;
+            lastClientTick = tick.clientTick;
+        }
+        return all;
+    }
 
     /** The frames that are left when the trimmed parts are taken out; time on the client goes on as if they were never there. */
     private static List<TickInfo> withoutCuts(List<TickInfo> ticks, int startTick, com.moulberry.flashback.project.TimelineCuts cuts) {
