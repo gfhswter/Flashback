@@ -287,6 +287,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         TempFolderProvider.tryDeleteStaleFolders(TempFolderProvider.TempFolderType.SERVER);
         com.moulberry.flashback.worldexport.ReplayWorldExporter.register();
         com.moulberry.flashback.overdub.OverdubSession.register();
+        com.moulberry.flashback.worldbuild.BuildCommands.register();
 
         Path recordingFolder = TempFolderProvider.getTypedTempFolder(TempFolderProvider.TempFolderType.RECORDING);
         if (Files.exists(recordingFolder)) {
@@ -337,6 +338,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         KeyframeRegistry.register(BlockOverrideKeyframeType.INSTANCE);
         KeyframeRegistry.register(AudioKeyframeType.INSTANCE);
         KeyframeRegistry.register(com.moulberry.flashback.keyframe.types.OverdubKeyframeType.INSTANCE);
+        KeyframeRegistry.register(com.moulberry.flashback.keyframe.types.BuildKeyframeType.INSTANCE);
 
         // The totem flying into the screen of the character it popped on, seen through their eyes
         ClientPlayNetworking.registerGlobalReceiver(com.moulberry.flashback.packet.FlashbackTotemPop.TYPE, (payload, context) -> {
@@ -677,6 +679,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
             if (createMarker4KeyBind.consumeClick()) {
                 addMarker(Flashback.config.marker.markerOptions4);
             }
+            com.moulberry.flashback.worldbuild.BuildTimeline.tickKeys();
             while (toggleEditModeKeyBind.consumeClick()) {
                 toggleReplayEditMode();
             }

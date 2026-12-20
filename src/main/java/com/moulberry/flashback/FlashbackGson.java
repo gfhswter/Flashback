@@ -43,11 +43,13 @@ public class FlashbackGson {
             .registerTypeAdapter(BlockOverrideKeyframe.class, new BlockOverrideKeyframe.TypeAdapter())
             .registerTypeAdapter(AudioKeyframe.class, new AudioKeyframe.TypeAdapter())
             .registerTypeAdapter(com.moulberry.flashback.keyframe.impl.OverdubKeyframe.class, new com.moulberry.flashback.keyframe.impl.OverdubKeyframe.TypeAdapter())
+            .registerTypeAdapter(com.moulberry.flashback.keyframe.impl.BuildKeyframe.class, new com.moulberry.flashback.keyframe.impl.BuildKeyframe.TypeAdapter())
             .registerTypeAdapter(SpectateKeyframe.class, new SpectateKeyframe.TypeAdapter())
             .registerTypeAdapter(Keyframe.class, new Keyframe.TypeAdapter())
 
             .registerTypeAdapter(EditorSceneHistoryAction.SetKeyframe.class, new EditorSceneHistoryAction.SetKeyframe.TypeAdapter())
             .registerTypeAdapter(EditorSceneHistoryAction.RemoveKeyframe.class, new EditorSceneHistoryAction.RemoveKeyframe.TypeAdapter())
+            .registerTypeAdapter(EditorSceneHistoryAction.EditBuild.class, new EditorSceneHistoryAction.EditBuild.TypeAdapter())
             .registerTypeAdapter(EditorSceneHistoryAction.AddTrack.class, new EditorSceneHistoryAction.AddTrack.TypeAdapter())
             .registerTypeAdapter(EditorSceneHistoryAction.RemoveTrack.class, new EditorSceneHistoryAction.RemoveTrack.TypeAdapter())
             .registerTypeAdapter(EditorSceneHistoryAction.class, new EditorSceneHistoryAction.TypeAdapter());

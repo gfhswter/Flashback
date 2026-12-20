@@ -121,6 +121,7 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
         if (blockState == null) {
             blockState = FALLBACK_BLOCK_STATE;
         }
+        if (this.replayServer.buildLayer().recordingSets(level, blockPos, blockState)) return;
         LevelChunk levelChunk = level.getChunkAt(blockPos);
         ((LevelChunkExt)levelChunk).flashback$setBlockStateWithoutUpdates(blockPos, blockState);
     }
@@ -335,6 +336,7 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
     @Override
     public void handleBlockEntityData(ClientboundBlockEntityDataPacket clientboundBlockEntityDataPacket) {
         BlockPos blockPos = clientboundBlockEntityDataPacket.getPos();
+        if (this.replayServer.buildLayer().recordingSetsData(this.level(), blockPos, clientboundBlockEntityDataPacket.getTag())) return;
         this.level().getBlockEntity(blockPos, clientboundBlockEntityDataPacket.getType()).ifPresent(blockEntity -> {
             try (ProblemReporter.ScopedCollector scopedCollector = new ProblemReporter.ScopedCollector(blockEntity.problemPath(), Flashback.LOGGER)) {
                 // Update data
@@ -610,6 +612,8 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
         } else {
             this.applyLightData(levelLightEngine, x, z, lightData);
         }
+
+        this.replayServer.buildLayer().chunkReplaced(this.level(), chunk);
 
         ChunkPos chunkPos = chunk.getPos();
         ((ServerLevelExt)this.level()).flashback$markChunkAsSendable(chunkPos.pack());

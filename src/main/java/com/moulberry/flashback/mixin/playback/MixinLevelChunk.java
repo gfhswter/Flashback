@@ -64,6 +64,11 @@ public abstract class MixinLevelChunk extends ChunkAccess implements LevelChunkE
         this.cachedChunkId = id;
     }
 
+    @Inject(method = "setBlockState", at = @At("HEAD"))
+    public void setBlockStateHead(BlockPos blockPos, BlockState blockState, int i, CallbackInfoReturnable<BlockState> cir) {
+        com.moulberry.flashback.worldbuild.BuildEdits.changing(this.level, (LevelChunk) (Object) this, blockPos);
+    }
+
     @Inject(method = "setBlockState", at = @At("RETURN"))
     public void setBlockState(BlockPos blockPos, BlockState blockState, int i, CallbackInfoReturnable<BlockState> cir) {
         ReplayServer replayServer = Flashback.getReplayServer();
@@ -73,7 +78,6 @@ public abstract class MixinLevelChunk extends ChunkAccess implements LevelChunkE
 
         BlockState old = cir.getReturnValue();
         if (old != null && old != blockState) {
-            replayServer.blockChangeOccurred(this.level, blockPos, blockState);
             this.cachedChunkId = -1;
         }
     }

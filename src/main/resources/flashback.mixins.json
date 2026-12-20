@@ -126,6 +126,8 @@
     "replay_server.MixinServerGamePacketListenerImpl",
     "replay_server.MixinServerLevel",
     "replay_server.MixinServerLoginPacketListenerImpl",
+    "worldbuild.MixinBuildCommands",
+    "worldbuild.MixinBuildPacketListener",
     "worldexport.MixinWorldDimensions"
   ]
 }

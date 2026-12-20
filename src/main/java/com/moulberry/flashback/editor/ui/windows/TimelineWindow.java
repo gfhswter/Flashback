@@ -1,6 +1,8 @@
 package com.moulberry.flashback.editor.ui.windows;
 
+import com.moulberry.flashback.keyframe.impl.BuildKeyframe;
 import com.moulberry.flashback.keyframe.impl.OverdubKeyframe;
+import com.moulberry.flashback.keyframe.types.BuildKeyframeType;
 import com.moulberry.flashback.keyframe.types.OverdubKeyframeType;
 import com.moulberry.flashback.overdub.OverdubClips;
 import com.moulberry.flashback.keyframe.types.TrackEntityKeyframeType;
@@ -1656,10 +1658,18 @@ public class TimelineWindow {
 
     /** The edge of an overdub clip under the mouse. A clip too short for both edges is only moved from its start. */
     private static ClipEdge clipEdgeAt(int trackIndex, KeyframeTrack track) {
+        float tolerance = ReplayUI.scaleUi(5);
+        if (track.keyframeType == BuildKeyframeType.INSTANCE) {
+            var build = track.keyframesByTick.floorEntry(timelineXToReplayTick(mouseX - x + tolerance));
+            if (build == null || !(build.getValue() instanceof BuildKeyframe clip)) return null;
+            int length = clip.lengthFrom(build.getKey());
+            float end = x + replayTickToTimelineX(build.getKey() + length);
+            return Math.abs(mouseX - end) <= tolerance && mouseX - x - replayTickToTimelineX(build.getKey()) >= keyframeSize * 1.5f
+                ? new ClipEdge(trackIndex, build.getKey(), length, false) : null;
+        }
         if (track.keyframeType != OverdubKeyframeType.INSTANCE) {
             return null;
         }
-        float tolerance = ReplayUI.scaleUi(5);
         var entry = track.keyframesByTick.floorEntry(timelineXToReplayTick(mouseX - x + tolerance));
         if (entry == null || !(entry.getValue() instanceof OverdubKeyframe clip)) {
             return null;
@@ -1726,6 +1736,19 @@ public class TimelineWindow {
             : clip.takeId == null ? "flashback.overdub.clip.resize_hint" : "flashback.overdub.clip.trim_hint"));
     }
 
+    private static void renderBuildEdge(ImDrawList drawList, KeyframeTrack track, int trackIndex, int tick, float midY, float lineHeight) {
+        ClipEdge edge = grabbedClipEdge;
+        boolean dragged = edge != null && edge.trackIndex() == trackIndex && edge.tick() == tick;
+        if (!dragged && (edge != null || ImGui.isAnyMouseDown() || !ImGui.isWindowHovered() || Math.abs(mouseY - midY) > lineHeight / 2)) return;
+        if (!dragged) edge = clipEdgeAt(trackIndex, track);
+        if (edge == null || edge.tick() != tick) return;
+        int length = dragged ? Math.max(1, draggedEdgeTick() - tick) : edge.ticks();
+        float edgeX = x + replayTickToTimelineX(tick + length);
+        drawList.addLine(edgeX, midY - keyframeSize - 2, edgeX, midY + keyframeSize + 2, 0xE0FFFFFF, 2);
+        ImGui.setMouseCursor(ImGuiMouseCursor.ResizeEW);
+        ImGuiHelper.drawTooltip(I18n.get("flashback.overdub.clip.resize_value", String.format(Locale.ROOT, "%.1f", length / 20f)));
+    }
+
     private static void selectOnly(KeyframeType<?> type, int trackIndex, int tick) {
         selectedKeyframesList.clear();
         IntSet intSet = new IntOpenHashSet();
@@ -1747,6 +1770,7 @@ public class TimelineWindow {
                         selectOnly(OverdubKeyframeType.INSTANCE, edge.trackIndex(), OverdubClips.trimStart(state, edge.trackIndex(), edge.tick(), target));
                     } else {
                         OverdubClips.resize(state, edge.trackIndex(), edge.tick(), target - edge.tick());
+                        com.moulberry.flashback.worldbuild.BuildTimeline.resize(state, edge.trackIndex(), edge.tick(), target - edge.tick());
                     }
                 });
             }
@@ -2100,6 +2124,10 @@ public class TimelineWindow {
 
                     keyframe.drawOnTimeline(drawList, keyframeSize, midX, midY, colour,
                             timelineScale, minTimelineX, maxTimelineX, tick, keyframeTimes);
+                }
+
+                if (grabMovementInfo == null && keyframe instanceof BuildKeyframe) {
+                    renderBuildEdge(drawList, keyframeTrack, trackIndex, tick, midY, lineHeight);
                 }
 
                 if (grabMovementInfo == null && keyframe instanceof OverdubKeyframe clip) {

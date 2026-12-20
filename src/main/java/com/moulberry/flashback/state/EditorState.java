@@ -606,6 +606,10 @@ public class EditorState {
                 if (!keyframeTrack.enabled || keyframeTrack.keyframesByTick.isEmpty()) {
                     continue;
                 }
+                // A build stands there for the rest of the film, it doesn't say where the film ends
+                if (keyframeTrack.keyframeType == com.moulberry.flashback.keyframe.types.BuildKeyframeType.INSTANCE) {
+                    continue;
+                }
                 int min = keyframeTrack.keyframesByTick.firstKey();
                 var entry = keyframeTrack.keyframesByTick.lastEntry();
 

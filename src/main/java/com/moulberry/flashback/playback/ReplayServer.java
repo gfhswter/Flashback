@@ -167,8 +167,8 @@ public class ReplayServer extends IntegratedServer {
     public volatile boolean fastForwarding = false;
     public volatile boolean hasServerResourcePack = false;
 
-    private record BlockAtPosition(long pos, BlockState blockState) {}
-    private List<BlockAtPosition> pendingBlockOverrides = new ArrayList<>();
+    private final com.moulberry.flashback.worldbuild.BuildLayer buildLayer = new com.moulberry.flashback.worldbuild.BuildLayer(this);
+    private final com.moulberry.flashback.worldbuild.BuildEdits buildEdits = new com.moulberry.flashback.worldbuild.BuildEdits(this);
 
     private int printFailedDecodePacketCount = 8;
 
@@ -542,6 +542,14 @@ public class ReplayServer extends IntegratedServer {
     /** The end of the timeline: of the recording, or of a take that goes on after it. */
     public int getTotalReplayTicks() {
         return this.overdubPlayback.totalTicks(this.totalTicks);
+    }
+
+    public com.moulberry.flashback.worldbuild.BuildLayer buildLayer() {
+        return this.buildLayer;
+    }
+
+    public com.moulberry.flashback.worldbuild.BuildEdits buildEdits() {
+        return this.buildEdits;
     }
 
     public com.moulberry.flashback.overdub.OverdubPlayback getOverdubPlayback() {
@@ -1327,6 +1335,9 @@ public class ReplayServer extends IntegratedServer {
 
         boolean tickChanged = this.targetTick != this.currentTick;
 
+        // Built since the last tick, in the world as it was shown then
+        this.buildEdits.adopt(this.currentTick);
+
         // Always take the previous overlay off before reading the original stream. Otherwise an original packet
         // could record a block or entity of a take as its baseline.
         this.overdubPlayback.beforeReplayActions();
@@ -1337,6 +1348,7 @@ public class ReplayServer extends IntegratedServer {
             this.handleActions();
         }
 
+        this.buildLayer.update(this.currentTick);
         this.overdubPlayback.apply(this.currentTick);
         // Last, on top of wherever the recording put everybody: characters a take hit stand off their place
         this.overdubPlayback.applyReactions();
@@ -1351,10 +1363,15 @@ public class ReplayServer extends IntegratedServer {
         }
 
         // Tick underlying server
-        super.tickServer(booleanSupplier);
+        this.buildEdits.setTicking(true, this.hasNonSpectatorReplayViewer);
+        try {
+            super.tickServer(booleanSupplier);
+        } finally {
+            this.buildEdits.setTicking(false, false);
+        }
 
-        // Apply block changes
-        applyBlockOverridesToTimeline();
+        // Blocks built during this tick go onto the timeline
+        this.buildEdits.adopt(this.currentTick);
 
         // Teleport entities
         if (!this.isFrozen && !this.needsPositionUpdate.isEmpty()) {
@@ -1438,62 +1455,6 @@ public class ReplayServer extends IntegratedServer {
             }
         } else if (!tickRateManager.isFrozen()) {
             tickRateManager.setFrozen(true);
-        }
-    }
-
-    private void applyBlockOverridesToTimeline() {
-        if (this.pendingBlockOverrides.isEmpty()) {
-            return;
-        }
-
-        List<BlockAtPosition> pendingBlockOverrides = this.pendingBlockOverrides;
-        this.pendingBlockOverrides = new ArrayList<>();
-
-        EditorState editorState = getEditorState();
-        long stamp = editorState.acquireWrite();
-        try {
-            EditorScene scene = editorState.getCurrentScene(stamp);
-
-            int currentTick = this.currentTick;
-
-            boolean added = false;
-
-            for (KeyframeTrack keyframeTrack : scene.keyframeTracks) {
-                if (keyframeTrack.keyframeType == BlockOverrideKeyframeType.INSTANCE) {
-                    BlockOverrideKeyframe keyframe = (BlockOverrideKeyframe) keyframeTrack.keyframesByTick.get(currentTick);
-                    if (keyframe == null) {
-                        keyframe = new BlockOverrideKeyframe();
-                        keyframeTrack.keyframesByTick.put(currentTick, keyframe);
-                    }
-                    for (BlockAtPosition pendingBlockOverride : pendingBlockOverrides) {
-                        long pos = pendingBlockOverride.pos;
-                        int x = BlockPos.getX(pos);
-                        int y = BlockPos.getY(pos);
-                        int z = BlockPos.getZ(pos);
-                        keyframe.setBlock(x, y, z, pendingBlockOverride.blockState);
-                    }
-                    added = true;
-                    break;
-                }
-            }
-
-            if (!added) {
-                KeyframeTrack keyframeTrack = new KeyframeTrack(BlockOverrideKeyframeType.INSTANCE);
-
-                BlockOverrideKeyframe keyframe = new BlockOverrideKeyframe();
-                keyframeTrack.keyframesByTick.put(currentTick, keyframe);
-                for (BlockAtPosition pendingBlockOverride : pendingBlockOverrides) {
-                    long pos = pendingBlockOverride.pos;
-                    int x = BlockPos.getX(pos);
-                    int y = BlockPos.getY(pos);
-                    int z = BlockPos.getZ(pos);
-                    keyframe.setBlock(x, y, z, pendingBlockOverride.blockState);
-                }
-
-                scene.keyframeTracks.add(keyframeTrack);
-            }
-        } finally {
-            editorState.release(stamp);
         }
     }
 
@@ -1736,6 +1697,7 @@ public class ReplayServer extends IntegratedServer {
                                 if (blockState == emptyState) continue;
 
                                 mutableBlockPos.set((chunkX << 4) + x, (chunkY << 4) + y, (chunkZ << 4) + z);
+                                if (this.buildLayer.recordingSets(level, mutableBlockPos, blockState)) continue;
                                 BlockState old = ((LevelChunkExt)levelChunk).flashback$setBlockStateWithoutUpdates(mutableBlockPos, blockState);
                                 if (old != null) {
                                     level.sendBlockUpdated(mutableBlockPos, old, blockState, 3);
@@ -1756,16 +1718,6 @@ public class ReplayServer extends IntegratedServer {
         }
         this.bossEvents.clear();
         this.gamePacketHandler.clearDataForPlayingSnapshot();
-    }
-
-    public void blockChangeOccurred(Level level, BlockPos blockPos, BlockState result) {
-        // Only this server's own worlds: the client's copy of the chunk changes too, and so does a take's world
-        if (!(level instanceof ServerLevel serverLevel) || serverLevel.getServer() != this) {
-            return;
-        }
-        if (this.replayPaused && this.hasNonSpectatorReplayViewer) {
-            this.pendingBlockOverrides.add(new BlockAtPosition(blockPos.asLong(), result));
-        }
     }
 
     private void tryFollowLocalPlayer() {

@@ -78,8 +78,8 @@ public final class OverdubWindow {
                 if (ImGui.radioButton(type.getShortDisplayName().getString(), gameType == type)) gameType = type;
             }
             com.moulberry.flashback.overdub.OverdubClips.renderRecordingOptions();
-            UiKit.sliderInt(I18n.get("flashback.overdub.clip.length_limit"), lengthSeconds, 0, 120,
-                lengthSeconds[0] == 0 ? I18n.get("flashback.overdub.clip.length_free") : "%d s");
+            UiKit.length(I18n.get("flashback.overdub.clip.length_limit"), lengthSeconds, 0, OverdubTake.MAX_DURATION_TICKS / 20,
+                I18n.get("flashback.overdub.clip.length_free"));
             ImGui.textWrapped(I18n.get("flashback.overdub.finish_hint", Flashback.retakeOverdubKeyBind.getTranslatedKeyMessage().getString()));
             if (OverdubSession.isBusy()) ImGui.beginDisabled();
             if (ImGui.button(I18n.get("flashback.overdub.start"))) {

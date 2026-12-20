@@ -143,6 +143,40 @@ public interface EditorSceneHistoryAction {
         }
     }
 
+    /** Blocks put into or taken out of the build clip at this place. */
+    record EditBuild(int trackIndex, int tick, com.moulberry.flashback.worldbuild.BuildDelta delta) implements EditorSceneHistoryAction {
+        @Override
+        public void apply(EditorScene editorScene) {
+            if (this.trackIndex < editorScene.keyframeTracks.size()) {
+                KeyframeTrack track = editorScene.keyframeTracks.get(this.trackIndex);
+                if (track.keyframesByTick.get(this.tick) instanceof com.moulberry.flashback.keyframe.impl.BuildKeyframe clip) {
+                    var edited = (com.moulberry.flashback.keyframe.impl.BuildKeyframe) clip.copy();
+                    edited.blocks = this.delta.applyTo(clip.blocks);
+                    track.keyframesByTick.put(this.tick, edited);
+                }
+            }
+        }
+
+        public static class TypeAdapter implements JsonSerializer<EditBuild>, JsonDeserializer<EditBuild> {
+            @Override
+            public EditBuild deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
+                JsonObject jsonObject = json.getAsJsonObject();
+                return new EditBuild(jsonObject.get("trackIndex").getAsInt(), jsonObject.get("tick").getAsInt(),
+                    com.moulberry.flashback.worldbuild.BuildDelta.load(jsonObject.getAsJsonObject("delta")));
+            }
+
+            @Override
+            public JsonElement serialize(EditBuild src, Type typeOfSrc, JsonSerializationContext context) {
+                JsonObject jsonObject = new JsonObject();
+                jsonObject.addProperty("action_type", "edit_build");
+                jsonObject.addProperty("trackIndex", src.trackIndex);
+                jsonObject.addProperty("tick", src.tick);
+                jsonObject.add("delta", src.delta.save());
+                return jsonObject;
+            }
+        }
+    }
+
     class TypeAdapter implements JsonSerializer<EditorSceneHistoryAction>, JsonDeserializer<EditorSceneHistoryAction> {
         @Override
         public EditorSceneHistoryAction deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
@@ -153,6 +187,7 @@ public interface EditorSceneHistoryAction {
                 case "remove_keyframe" -> context.deserialize(json, RemoveKeyframe.class);
                 case "add_track" -> context.deserialize(json, AddTrack.class);
                 case "remove_track" -> context.deserialize(json, RemoveTrack.class);
+                case "edit_build" -> context.deserialize(json, EditBuild.class);
                 default -> throw new IllegalStateException("Unknown action type: " + type);
             };
         }
@@ -177,6 +212,7 @@ public interface EditorSceneHistoryAction {
                     jsonObject = (JsonObject) context.serialize(removeTrack);
                     jsonObject.addProperty("action_type", "remove_track");
                 }
+                case EditBuild editBuild -> jsonObject = (JsonObject) context.serialize(editBuild);
                 default -> throw new IllegalStateException("Unknown action type: " + src.getClass());
             }
             return jsonObject;

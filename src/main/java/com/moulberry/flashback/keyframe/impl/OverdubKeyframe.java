@@ -161,9 +161,9 @@ public final class OverdubKeyframe extends Keyframe {
             }
             UiKit.hint(I18n.get("flashback.overdub.clip.trim_edges_hint"));
         } else {
-            float[] length = {this.durationTicks / 20f};
-            if (UiKit.slider(I18n.get("flashback.overdub.clip.length"), length, 1, 120, "%.1f s")) {
-                int ticks = Math.clamp(Math.round(length[0] * 20), 20, OverdubTake.MAX_DURATION_TICKS);
+            int[] length = {this.durationTicks / 20};
+            if (UiKit.length(I18n.get("flashback.overdub.clip.length"), length, 1, OverdubTake.MAX_DURATION_TICKS / 20, null)) {
+                int ticks = length[0] * 20;
                 update.accept(keyframe -> ((OverdubKeyframe) keyframe).durationTicks = ticks);
             }
         }
