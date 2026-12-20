@@ -11,6 +11,7 @@ import com.moulberry.flashback.keyframe.types.OverdubKeyframeType;
 import com.moulberry.flashback.overdub.OverdubClips;
 import com.moulberry.flashback.overdub.OverdubSession;
 import com.moulberry.flashback.overdub.OverdubTake;
+import com.moulberry.flashback.overdub.OverdubTweak;
 import com.moulberry.flashback.state.EditorState;
 import com.moulberry.flashback.state.EditorStateManager;
 import imgui.moulberry90.ImDrawList;
@@ -56,6 +57,10 @@ public final class OverdubKeyframe extends Keyframe {
     public String[] loadout = new String[LOADOUT_SLOTS];
     public int selectedSlot;
     public static final int LOADOUT_SLOTS = 14;
+    /** Only this clip is switched off; the eye of the track switches all of them. */
+    public boolean hidden;
+    /** Moved, scaled or calmed down without recording it again. */
+    public OverdubTweak tweak = OverdubTweak.NONE;
     /** Set by the Inspector and the timeline right before {@link #renderEditKeyframe}: the tick this clip starts at. */
     public transient int editTick = -1;
 
@@ -86,6 +91,8 @@ public final class OverdubKeyframe extends Keyframe {
         copy.trimStartTicks = this.trimStartTicks;
         copy.loadout = this.loadout.clone();
         copy.selectedSlot = this.selectedSlot;
+        copy.hidden = this.hidden;
+        copy.tweak = this.tweak;
         return copy;
     }
 
@@ -107,6 +114,7 @@ public final class OverdubKeyframe extends Keyframe {
         float left = x;
         float right = x + length;
         int alpha = colour & 0xFF000000;
+        if (this.hidden) alpha = (alpha >>> 1) & 0xFF000000;
         boolean recorded = this.takeId != null;
         // A recorded take is a solid clip; an empty slot is only an outline waiting for a recording
         drawList.addRectFilled(left, y - keyframeSize, right, y + keyframeSize, recorded ? (alpha | 0x3A3AC8) : (alpha >>> 2 & 0xFF000000 | 0x3A3AC8), 3);
@@ -124,7 +132,12 @@ public final class OverdubKeyframe extends Keyframe {
     public void renderEditKeyframe(Consumer<Consumer<Keyframe>> update) {
         EditorState editor = EditorStateManager.getCurrent();
         boolean recorded = this.takeId != null;
-        UiKit.hint(I18n.get(recorded ? "flashback.overdub.clip.recorded_hint" : "flashback.overdub.clip.empty_hint"));
+        boolean element = editor != null && OverdubClips.isElement(editor, this);
+        UiKit.hint(I18n.get(element ? "flashback.overdub.clip.element_hint" : recorded ? "flashback.overdub.clip.recorded_hint" : "flashback.overdub.clip.empty_hint"));
+        if (recorded && UiKit.checkbox(I18n.get("flashback.overdub.clip.visible"), !this.hidden)) {
+            boolean hide = !this.hidden;
+            update.accept(keyframe -> ((OverdubKeyframe) keyframe).hidden = hide);
+        }
 
         // Straight to the take's character (or where it starts), as with its marker in the world
         OverdubClips.Spot spot = editor == null ? null : OverdubClips.spot(editor, this);
@@ -167,6 +180,10 @@ public final class OverdubKeyframe extends Keyframe {
                 update.accept(keyframe -> ((OverdubKeyframe) keyframe).durationTicks = ticks);
             }
         }
+
+        if (recorded) renderTweak(update, element);
+        // There is nobody in it to dress or to play
+        if (element) return;
 
         Minecraft minecraft = Minecraft.getInstance();
         String selected = I18n.get("flashback.overdub.new_actor");
@@ -278,6 +295,54 @@ public final class OverdubKeyframe extends Keyframe {
             target == null && this.hasStart ? new net.minecraft.world.phys.Vec3(this.startX, this.startY, this.startZ) : null, this.startYaw,
             this.loadout.clone(), this.selectedSlot);
         OverdubSession.startAt(tick, takeName, mode, target, this.slot, limit, setup);
+    }
+
+    /** Place, size and calm of a recorded clip. */
+    private void renderTweak(Consumer<Consumer<Keyframe>> update, boolean element) {
+        UiKit.section(I18n.get("flashback.overdub.clip.tweak"));
+        OverdubTweak now = this.tweak;
+        float[] move = {(float) now.x(), (float) now.y(), (float) now.z()};
+        if (ImGui.dragFloat3(I18n.get("flashback.overdub.clip.move") + "##OverdubMove", move, 0.05f, -1000, 1000, "%.2f")) {
+            setTweak(update, now.withMove(move[0], move[1], move[2]));
+        }
+        if (ImGui.isItemHovered()) ImGui.setTooltip(I18n.get("flashback.overdub.clip.move_tooltip"));
+        OverdubClips.Contents contents = element ? OverdubClips.contents(this) : null;
+        if (contents != null && contents.text() != null) {
+            var field = ImGuiHelper.createResizableImString(now.text().isEmpty() ? contents.text().replace("\n", "\\n") : now.text());
+            if (ImGui.inputText(I18n.get("flashback.overdub.clip.text") + "##OverdubText", field)) {
+                String typed = ImGuiHelper.getString(field);
+                setTweak(update, now.withText(typed.equals(contents.text().replace("\n", "\\n")) ? "" : typed));
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip(I18n.get("flashback.overdub.clip.text_tooltip"));
+            int rgb = now.color() < 0 ? 0xFFFFFF : now.color();
+            float[] color = {(rgb >> 16 & 255) / 255f, (rgb >> 8 & 255) / 255f, (rgb & 255) / 255f};
+            if (ImGui.colorEdit3(I18n.get("flashback.overdub.clip.text_color") + "##OverdubTextColor", color)) {
+                setTweak(update, now.withColor(Math.round(color[0] * 255) << 16 | Math.round(color[1] * 255) << 8 | Math.round(color[2] * 255)));
+            }
+        }
+        if (contents != null && contents.things()) {
+            float[] scale = {now.scale() * 100};
+            if (UiKit.slider(I18n.get("flashback.overdub.clip.scale"), scale, 10, 300, "%.0f%%")) {
+                setTweak(update, now.withScale(scale[0] / 100));
+            }
+            if (contents.text() == null && UiKit.checkbox(I18n.get("flashback.overdub.clip.calm"), now.calm())) {
+                setTweak(update, now.withCalm(!now.calm()));
+            }
+            if (contents.text() == null && ImGui.isItemHovered()) ImGui.setTooltip(I18n.get("flashback.overdub.clip.calm_tooltip"));
+        }
+        if (contents != null && contents.particles()) {
+            float[] amount = {now.particles() * 100};
+            if (UiKit.slider(I18n.get("flashback.overdub.clip.particles"), amount, 0, 300, "%.0f%%")) {
+                setTweak(update, now.withParticles(amount[0] / 100));
+            }
+        }
+        if (!now.equals(OverdubTweak.NONE) && ImGui.button(I18n.get("flashback.overdub.clip.tweak_reset") + "##OverdubTweak")) {
+            setTweak(update, OverdubTweak.NONE);
+        }
+    }
+
+    private static void setTweak(Consumer<Consumer<Keyframe>> update, OverdubTweak tweak) {
+        update.accept(keyframe -> ((OverdubKeyframe) keyframe).tweak = tweak);
     }
 
     private static final String[] SLOT_KEYS = {"hotbar", "hotbar", "hotbar", "hotbar", "hotbar", "hotbar", "hotbar", "hotbar", "hotbar",
@@ -424,6 +489,10 @@ public final class OverdubKeyframe extends Keyframe {
         return String.format(java.util.Locale.ROOT, "%.1f s", ticks / 20f);
     }
 
+    private static double number(JsonObject object, String key, double missing) {
+        return object.has(key) ? object.get(key).getAsDouble() : missing;
+    }
+
     public static final class TypeAdapter implements JsonSerializer<OverdubKeyframe>, JsonDeserializer<OverdubKeyframe> {
         @Override
         public OverdubKeyframe deserialize(JsonElement json, Type type, JsonDeserializationContext context) {
@@ -436,6 +505,13 @@ public final class OverdubKeyframe extends Keyframe {
             if (object.has("replaced_player")) keyframe.replacedPlayer = UUID.fromString(object.get("replaced_player").getAsString());
             if (object.has("recorded")) keyframe.recordedTicks = object.get("recorded").getAsInt();
             if (object.has("trim_start")) keyframe.trimStartTicks = Math.clamp(object.get("trim_start").getAsInt(), 0, OverdubTake.MAX_DURATION_TICKS);
+            if (object.has("hidden")) keyframe.hidden = object.get("hidden").getAsBoolean();
+            if (object.has("tweak")) {
+                JsonObject tweak = object.getAsJsonObject("tweak");
+                keyframe.tweak = new OverdubTweak(number(tweak, "x", 0), number(tweak, "y", 0), number(tweak, "z", 0),
+                    (float) number(tweak, "scale", 1), tweak.has("calm") && tweak.get("calm").getAsBoolean(), (float) number(tweak, "particles", 1),
+                    tweak.has("text") ? tweak.get("text").getAsString() : "", (int) number(tweak, "color", -1));
+            }
             if (object.has("selected_slot")) keyframe.selectedSlot = Math.clamp(object.get("selected_slot").getAsInt(), 0, 8);
             if (object.has("loadout")) {
                 JsonArray items = object.getAsJsonArray("loadout");
@@ -469,6 +545,19 @@ public final class OverdubKeyframe extends Keyframe {
             if (value.leaveAfterEnd) object.addProperty("leave_after_end", true);
             if (value.recordedTicks > 0) object.addProperty("recorded", value.recordedTicks);
             if (value.trimStartTicks > 0) object.addProperty("trim_start", value.trimStartTicks);
+            if (value.hidden) object.addProperty("hidden", true);
+            if (!value.tweak.equals(OverdubTweak.NONE)) {
+                JsonObject tweak = new JsonObject();
+                tweak.addProperty("x", value.tweak.x());
+                tweak.addProperty("y", value.tweak.y());
+                tweak.addProperty("z", value.tweak.z());
+                tweak.addProperty("scale", value.tweak.scale());
+                tweak.addProperty("calm", value.tweak.calm());
+                if (value.tweak.particles() != 1) tweak.addProperty("particles", value.tweak.particles());
+                if (!value.tweak.text().isEmpty()) tweak.addProperty("text", value.tweak.text());
+                if (value.tweak.color() >= 0) tweak.addProperty("color", value.tweak.color());
+                object.add("tweak", tweak);
+            }
             boolean anyItem = false;
             for (String item : value.loadout) if (item != null) anyItem = true;
             if (anyItem) {

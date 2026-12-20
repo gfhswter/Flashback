@@ -38,7 +38,7 @@ public final class OverdubEffects {
     public static final String HOOK_KEY = "OverdubHook";
 
     public static final String EXPLOSION = "explosion", PARTICLES = "particles", LEVEL_EVENT = "levelEvent",
-        LIGHTNING = "lightning", PICKUP = "pickup", CRIT = "crit";
+        LIGHTNING = "lightning", PICKUP = "pickup", CRIT = "crit", CRACK = "crack", LID = "lid";
 
     private static final Codec<WeightedList<ExplosionParticleInfo>> BLOCK_PARTICLES = WeightedList.codec(ExplosionParticleInfo.CODEC);
 
@@ -120,6 +120,21 @@ public final class OverdubEffects {
 
     static ClientboundLevelEventPacket levelEvent(CompoundTag tag) {
         return new ClientboundLevelEventPacket(tag.getIntOr("type", 0), BlockPos.of(tag.getLongOr("pos", 0)), tag.getIntOr("data", 0), false);
+    }
+
+    /** Cracks on a block that no character digs: {@code stage} 0 to 9, anything else takes them off. */
+    public static CompoundTag crack(BlockPos pos, int stage) {
+        CompoundTag tag = effect(CRACK);
+        tag.putLong("pos", pos.asLong());
+        tag.putInt("stage", stage);
+        return tag;
+    }
+
+    /** A chest (or a barrel-like block with a lid) that is open on this tick; it closes when the take is over. */
+    public static CompoundTag lid(BlockPos pos) {
+        CompoundTag tag = effect(LID);
+        tag.putLong("pos", pos.asLong());
+        return tag;
     }
 
     public static CompoundTag lightning(double x, double y, double z) {

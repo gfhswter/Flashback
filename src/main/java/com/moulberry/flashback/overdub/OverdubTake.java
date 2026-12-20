@@ -83,6 +83,8 @@ public record OverdubTake(UUID replayUuid, UUID id, @Nullable UUID actorUuid, St
         public int playTicks;
         // The left edge of the clip was dragged in: this many frames at the start of the recording are skipped
         public int skipTicks;
+        // How the clip changes what the take shows, taken over from it on every tick
+        public transient OverdubTweak tweak = OverdubTweak.NONE;
 
         public Reference() {}
 
@@ -120,6 +122,7 @@ public record OverdubTake(UUID replayUuid, UUID id, @Nullable UUID actorUuid, St
             copy.actorLeavesAfterEnd = this.actorLeavesAfterEnd;
             copy.playTicks = this.playTicks;
             copy.skipTicks = this.skipTicks;
+            copy.tweak = this.tweak;
             return copy;
         }
     }

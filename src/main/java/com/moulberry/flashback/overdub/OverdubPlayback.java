@@ -183,6 +183,7 @@ public final class OverdubPlayback {
                 item.actorLeavesAfterEnd = value.actorLeavesAfterEnd;
                 item.playTicks = value.playTicks;
                 item.skipTicks = value.skipTicks;
+                item.tweak = value.tweak == null ? OverdubTweak.NONE : value.tweak;
                 // A take cut with the razor: one character, playing the part of the recording whose clip is here
                 List<OverdubClips.Placement> parts = value.onTimeline ? segments.get(value.id) : null;
                 if (parts != null && parts.size() > 1 && value.enabled) {
@@ -197,6 +198,7 @@ public final class OverdubPlayback {
                     item.actorLeavesAfterEnd = part.leaveAfterEnd();
                     item.playTicks = part.playTicks();
                     item.skipTicks = part.skipTicks();
+                    item.tweak = part.tweak();
                 }
                 copy.add(item);
             }
@@ -296,6 +298,7 @@ public final class OverdubPlayback {
                 int localTick = OverdubTrim.frameAt(sinceStart, frames, reference.skipTicks, reference.playTicks);
                 OverdubTake.Frame frame = loaded.frameAt(localTick);
                 if (frame == null) continue;
+                loaded.tweak(reference.tweak);
                 Set<UUID> takeHidden = new HashSet<>();
                 // Past its last frame a take only keeps what it changed for good; everything else is the replay again
                 // A character another take is still fighting stays for that fight
@@ -443,8 +446,8 @@ public final class OverdubPlayback {
             for (OverdubTake.BlockChange block : changes.getValue()) {
                 // Parsed once here, the block is set again on every tick while the take plays
                 BlockState state = NbtUtils.readBlockState(this.server.registryAccess().lookupOrThrow(Registries.BLOCK), block.state());
-                if (oneTickOn && loaded.events.broke(changes.getKey(), block.position())) playBreak(block, state);
-                loaded.blocks.put(new BlockKey(block.dimension(), block.position()), new AppliedBlock(state, block.blockEntity()));
+                if (oneTickOn && loaded.events.broke(changes.getKey(), block.position())) playBreak(loaded, block, state);
+                loaded.blocks.put(new BlockKey(block.dimension(), loaded.tweak.block(block.position())), new AppliedBlock(state, block.blockEntity()));
             }
         }
         loaded.appliedBlocksTick = tick;
@@ -485,10 +488,10 @@ public final class OverdubPlayback {
     }
 
     /** The particles and the sound of the block the character just broke; the block it was is still in the world here. */
-    private void playBreak(OverdubTake.BlockChange block, BlockState state) {
+    private void playBreak(LoadedTake loaded, OverdubTake.BlockChange block, BlockState state) {
         ServerLevel level = level(block.dimension());
         if (level == null || !state.isAir()) return;
-        BlockPos pos = BlockPos.of(block.position());
+        BlockPos pos = BlockPos.of(loaded.tweak.block(block.position()));
         BlockState broken = level.getBlockState(pos);
         if (!broken.isAir()) send(level, new ClientboundLevelEventPacket(LevelEvent.PARTICLES_DESTROY_BLOCK, pos, Block.getId(broken), false));
     }
@@ -530,10 +533,12 @@ public final class OverdubPlayback {
     }
 
     /** The sounds the world of the take played in this frame; only while the film runs, not when jumping through it. */
-    private void playSounds(ServerLevel level, CompoundTag data) {
+    private void playSounds(LoadedTake loaded, ServerLevel level, CompoundTag data) {
         if (this.server.jumping || OverdubGhosts.isCapturing()) return;
         for (net.minecraft.nbt.Tag entry : data.getListOrEmpty(OverdubRecorder.SOUNDS_KEY)) {
-            if (!(entry instanceof CompoundTag tag)) continue;
+            if (!(entry instanceof CompoundTag recorded)) continue;
+            CompoundTag tag = loaded.tweak.effect(recorded);
+            if (tag == null) continue;
             var sound = OverdubEffects.sound(tag.getStringOr("id", ""));
             if (sound == null) continue;
             net.minecraft.sounds.SoundSource source;
@@ -559,7 +564,9 @@ public final class OverdubPlayback {
     private void playEffects(LoadedTake loaded, ServerLevel level, CompoundTag data) {
         if (this.server.jumping || OverdubGhosts.isCapturing()) return;
         for (net.minecraft.nbt.Tag entry : data.getListOrEmpty(OverdubEffects.KEY)) {
-            if (!(entry instanceof CompoundTag tag)) continue;
+            if (!(entry instanceof CompoundTag recorded)) continue;
+            CompoundTag tag = loaded.tweak.effect(recorded);
+            if (tag == null) continue;
             String kind = tag.getStringOr("kind", "");
             Packet<?> packet = switch (kind) {
                 case OverdubEffects.EXPLOSION -> OverdubEffects.explosion(tag, this.server.registryAccess());
@@ -573,7 +580,7 @@ public final class OverdubPlayback {
                 }
                 case OverdubEffects.PICKUP -> {
                     Entity item = takeEntity(loaded, level, tag.read("item", UUIDUtil.CODEC).orElse(null));
-                    yield item == null ? OverdubEffects.pickupSound(tag, level.getRandom())
+                    yield item == null || loaded.actor == null ? OverdubEffects.pickupSound(tag, level.getRandom())
                         : new net.minecraft.network.protocol.game.ClientboundTakeItemEntityPacket(item.getId(), loaded.actor.getId(), tag.getIntOr("count", 1));
                 }
                 case OverdubEffects.CRIT -> {
@@ -581,6 +588,21 @@ public final class OverdubPlayback {
                     yield target == null ? null : new net.minecraft.network.protocol.game.ClientboundAnimatePacket(target,
                         tag.getBooleanOr("magic", false) ? net.minecraft.network.protocol.game.ClientboundAnimatePacket.MAGIC_CRITICAL_HIT
                             : net.minecraft.network.protocol.game.ClientboundAnimatePacket.CRITICAL_HIT);
+                }
+                case OverdubEffects.LID -> {
+                    BlockPos pos = BlockPos.of(tag.getLongOr("pos", 0));
+                    loaded.lids.add(pos);
+                    yield new net.minecraft.network.protocol.game.ClientboundBlockEventPacket(pos, level.getBlockState(pos).getBlock(), 1, 1);
+                }
+                case OverdubEffects.CRACK -> {
+                    long pos = tag.getLongOr("pos", 0);
+                    int stage = tag.getIntOr("stage", -1);
+                    if (stage < 0 || stage > 9) stage = -1;
+                    Integer id = loaded.cracks.get(pos);
+                    if (id == null && stage < 0) yield null;
+                    if (id == null) loaded.cracks.put(pos, id = allocateEntityId());
+                    if (stage < 0) loaded.cracks.remove(pos);
+                    yield new ClientboundBlockDestructionPacket(id, BlockPos.of(pos), stage);
                 }
                 default -> null;
             };
@@ -640,7 +662,7 @@ public final class OverdubPlayback {
     }
 
     private void applyActor(LoadedTake loaded, OverdubTake.Frame frame, boolean left, boolean ended) {
-        OverdubTake.ActorFrame actor = frame.actor();
+        OverdubTake.ActorFrame actor = frame.actor() == null ? null : loaded.tweak.actor(frame.actor());
         if (actor == null) return;
         // The last frame is held after the take. Whatever was in motion in it (a swinging arm, a drawn bow,
         // a hit flash) would freeze halfway, so the character stands at rest instead.
@@ -707,7 +729,7 @@ public final class OverdubPlayback {
         if (!standIn) syncCrack(loaded, level, ended ? null : loaded.events.crackAt(frame.tick()), moved && !oneTickOn);
         if (moved && !ended) playTotem(loaded, level, frame.tick(), oneTickOn, standIn);
         if (moved && oneTickOn && !ended && !standIn) {
-            playSounds(level, actor.data());
+            playSounds(loaded, level, actor.data());
             playEffects(loaded, level, actor.data());
         }
         if (moved && !oneTickOn) loaded.removeBolts();
@@ -739,6 +761,10 @@ public final class OverdubPlayback {
         boolean serverCopy = serverDimensionOfReplay() != null;
         Set<UUID> present = new HashSet<>();
         Set<UUID> liveSpawned = new HashSet<>();
+        // A take without a character keeps its effects with its entities
+        boolean oneTickOn = loaded.lastEntitiesTick == frame.tick() - 1, effects = !loaded.take.hasActor() && oneTickOn && !ended;
+        if (loaded.lastEntitiesTick != frame.tick() && !oneTickOn) loaded.removeBlockEffects();
+        loaded.lastEntitiesTick = frame.tick();
         // Every frame is a complete list of the nonplayers captured by this take.
         for (OverdubTake.EntityFrame entityFrame : frame.entities()) {
             present.add(entityFrame.uuid());
@@ -755,11 +781,12 @@ public final class OverdubPlayback {
             }
             ServerLevel level = level(entityFrame.dimension());
             if (level == null) continue;
+            CompoundTag entityData = loaded.tweak.entity(entityFrame.data(), fate == null ? null : fate.first, fate == null ? null : fate.last);
             Entity entity = level.getEntity(entityFrame.uuid());
             if (entity instanceof ServerPlayer) continue;
             if (entity != null && !entity.isRemoved()) {
                 this.originalEntities.computeIfAbsent(entity, this::snapshotEntity);
-                loadEntity(entity, entityFrame.data(), entity.getUUID());
+                loadEntity(entity, entityData, entity.getUUID());
             } else {
                 for (ServerLevel originalLevel : this.server.getAllLevels()) {
                     if (originalLevel != level && originalLevel.getEntity(entityFrame.uuid()) != null) hidden.add(entityFrame.uuid());
@@ -768,7 +795,7 @@ public final class OverdubPlayback {
                 if (spawned == null || spawned.isRemoved() || spawned.level() != level) {
                     if (spawned != null && !spawned.isRemoved()) spawned.discard();
                     UUID uuid = remapUuid(loaded.take.id(), entityFrame.uuid());
-                    CompoundTag data = entityFrame.data().copy();
+                    CompoundTag data = entityData.copy();
                     data.store("UUID", UUIDUtil.CODEC, uuid);
                     // The frame list flattens entities, so passengers must not spawn twice.
                     data.remove("Passengers");
@@ -785,15 +812,19 @@ public final class OverdubPlayback {
                 }
                 entity = spawned;
                 liveSpawned.add(entityFrame.uuid());
-                loadEntity(entity, entityFrame.data(), entity.getUUID());
+                loadEntity(entity, entityData, entity.getUUID());
+            }
+            if (effects) {
+                playSounds(loaded, level, entityFrame.data());
+                playEffects(loaded, level, entityFrame.data());
             }
             if (entity instanceof LivingEntity living) {
                 living.hurtTime = entityFrame.data().getIntOr("OverdubHurtTime", 0);
                 living.deathTime = entityFrame.data().getIntOr("OverdubDeathTime", 0);
                 living.swingTime = entityFrame.data().getIntOr("OverdubSwingTime", 0);
                 living.swinging = entityFrame.data().getBooleanOr("OverdubSwinging", false);
-                living.setYHeadRot(entityFrame.data().getFloatOr(OverdubRecorder.HEAD_YAW_KEY, living.getYHeadRot()));
-                living.setYBodyRot(entityFrame.data().getFloatOr(OverdubRecorder.BODY_YAW_KEY, living.yBodyRot));
+                living.setYHeadRot(entityData.getFloatOr(OverdubRecorder.HEAD_YAW_KEY, living.getYHeadRot()));
+                living.setYBodyRot(entityData.getFloatOr(OverdubRecorder.BODY_YAW_KEY, living.yBodyRot));
                 FlashbackOverdubAnimation.applyRecorded(living, entityFrame.data());
                 queueAnimation(living, true);
                 syncEquipment(living);
@@ -1161,6 +1192,7 @@ public final class OverdubPlayback {
         final boolean original;
         final float firstHealth;
         final double firstX, firstY, firstZ;
+        final CompoundTag first;
         final boolean living;
         CompoundTag last;
         /** The take hurt, moved or removed it, so the take decides how it looks while it plays. */
@@ -1169,6 +1201,7 @@ public final class OverdubPlayback {
 
         Fate(boolean original, CompoundTag first) {
             this.original = original;
+            this.first = first;
             this.living = first.contains("Health");
             this.firstHealth = first.getFloatOr("Health", 0f);
             double[] position = position(first);
@@ -1226,11 +1259,37 @@ public final class OverdubPlayback {
         int appliedBlocksTick = -1;
         int lastActorTick = -1;
         int lastReactionTick = -1;
+        int lastEntitiesTick = -1;
+        OverdubTweak tweak = OverdubTweak.NONE;
+        // Cracks that no character makes: the breaker id by block
+        final Map<Long, Integer> cracks = new HashMap<>();
+        final Set<BlockPos> lids = new HashSet<>();
         int actorSpawnedAt;
         // The fishing hook and the lightning shown on the viewers' clients only: entity id, and the server tick a bolt struck
         int hookId;
         int hookOwner;
         final Map<Integer, Integer> bolts = new HashMap<>();
+
+        void tweak(@Nullable OverdubTweak changed) {
+            if (changed == null) changed = OverdubTweak.NONE;
+            if (changed.equals(this.tweak)) return;
+            this.tweak = changed;
+            // Blocks and cracks were put at the old place
+            this.blocks.clear();
+            this.appliedBlocksTick = -1;
+            removeBlockEffects();
+        }
+
+        void removeBlockEffects() {
+            if (this.cracks.isEmpty() && this.lids.isEmpty()) return;
+            ServerLevel level = level(this.take.dimension());
+            if (level != null) for (BlockPos pos : this.lids) {
+                send(level, new net.minecraft.network.protocol.game.ClientboundBlockEventPacket(pos, level.getBlockState(pos).getBlock(), 1, 0));
+            }
+            this.lids.clear();
+            if (level != null) this.cracks.forEach((pos, id) -> send(level, new ClientboundBlockDestructionPacket(id, BlockPos.of(pos), -1)));
+            this.cracks.clear();
+        }
 
         void removeHook() {
             if (this.hookId != 0 && this.actor != null) {
@@ -1341,6 +1400,8 @@ public final class OverdubPlayback {
             removeActor();
             for (Entity entity : this.entities.values()) if (!entity.isRemoved()) entity.discard();
             this.entities.clear();
+            removeBlockEffects();
+            this.lastEntitiesTick = -1;
             this.lastReactionTick = -1;
         }
     }

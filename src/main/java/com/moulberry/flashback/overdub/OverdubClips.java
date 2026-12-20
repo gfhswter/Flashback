@@ -125,7 +125,7 @@ public final class OverdubClips {
     }
 
     /** Where the clip of a take is in the current scene. */
-    public record Placement(int startTick, boolean enabled, boolean leaveAfterEnd, int playTicks, int skipTicks) {}
+    public record Placement(int startTick, boolean enabled, boolean leaveAfterEnd, int playTicks, int skipTicks, OverdubTweak tweak) {}
 
     /** Length of the whole recording in a recorded clip. */
     public static int recordedLength(OverdubKeyframe clip) {
@@ -243,8 +243,8 @@ public final class OverdubClips {
             for (var entry : track.keyframesByTick.entrySet()) {
                 if (entry.getValue() instanceof OverdubKeyframe clip && clip.takeId != null) {
                     int skip = clip.recordedTicks > 0 ? Math.max(0, clip.trimStartTicks) : 0;
-                    result.putIfAbsent(clip.takeId, new Placement(entry.getKey(), track.enabled, clip.leaveAfterEnd,
-                        OverdubTrim.playTicks(skip, clip.durationTicks, clip.recordedTicks), skip));
+                    result.putIfAbsent(clip.takeId, new Placement(entry.getKey(), track.enabled && !clip.hidden, clip.leaveAfterEnd,
+                        OverdubTrim.playTicks(skip, clip.durationTicks, clip.recordedTicks), skip, clip.tweak));
                 }
             }
         }
@@ -259,8 +259,8 @@ public final class OverdubClips {
             for (var entry : track.keyframesByTick.entrySet()) {
                 if (entry.getValue() instanceof OverdubKeyframe clip && clip.takeId != null) {
                     int skip = clip.recordedTicks > 0 ? Math.max(0, clip.trimStartTicks) : 0;
-                    result.computeIfAbsent(clip.takeId, ignored -> new java.util.ArrayList<>()).add(new Placement(entry.getKey(), track.enabled,
-                        clip.leaveAfterEnd, OverdubTrim.playTicks(skip, clip.durationTicks, clip.recordedTicks), skip));
+                    result.computeIfAbsent(clip.takeId, ignored -> new java.util.ArrayList<>()).add(new Placement(entry.getKey(), track.enabled && !clip.hidden,
+                        clip.leaveAfterEnd, OverdubTrim.playTicks(skip, clip.durationTicks, clip.recordedTicks), skip, clip.tweak));
                 }
             }
         }
@@ -301,6 +301,7 @@ public final class OverdubClips {
                 reference.actorLeavesAfterEnd = placement.leaveAfterEnd();
                 reference.playTicks = placement.playTicks();
                 reference.skipTicks = placement.skipTicks();
+                reference.tweak = placement.tweak();
             }
         }
     }
@@ -383,6 +384,45 @@ public final class OverdubClips {
         } finally {
             editor.release(stamp);
         }
+    }
+
+    /** What is in an element, for its Inspector. {@code text} is null without one. */
+    public record Contents(boolean things, boolean particles, @Nullable String text) {}
+
+    private static final Map<UUID, java.util.concurrent.CompletableFuture<Contents>> CONTENTS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Read from the take in the background the first time; null until then. */
+    public static @Nullable Contents contents(OverdubKeyframe clip) {
+        var replay = Flashback.getReplayServer();
+        if (clip.takeId == null || replay == null) return null;
+        UUID replayId = replay.getMetadata().replayIdentifier, takeId = clip.takeId;
+        return CONTENTS.computeIfAbsent(takeId, ignored -> java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            boolean things = false, particles = false;
+            String text = null;
+            try {
+                for (OverdubTake.Frame frame : OverdubStore.load(replayId, takeId).frames()) {
+                    for (OverdubTake.EntityFrame entity : frame.entities()) {
+                        if (!entity.data().getStringOr("id", "").endsWith("marker")) things = true;
+                        if (entity.data().contains("text")) text = OverdubTweak.plain(entity.data().get("text"));
+                        for (var effect : entity.data().getListOrEmpty(OverdubEffects.KEY)) {
+                            if (effect instanceof net.minecraft.nbt.CompoundTag tag && OverdubEffects.PARTICLES.equals(tag.getStringOr("kind", ""))) particles = true;
+                        }
+                    }
+                }
+            } catch (java.io.IOException | RuntimeException exception) {
+                Flashback.LOGGER.warn("Unable to look into the take {}", takeId, exception);
+            }
+            return new Contents(things, particles, text);
+        })).getNow(null);
+    }
+
+    /** Whether the clip plays a recorded element without a character: things, blocks, effects. Any lock state. */
+    public static boolean isElement(EditorState editor, OverdubKeyframe clip) {
+        if (clip.takeId == null || editor.overdubTakes == null) return false;
+        for (OverdubTake.Reference reference : List.copyOf(editor.overdubTakes)) {
+            if (reference != null && clip.takeId.equals(reference.id)) return reference.actorUuid == null;
+        }
+        return false;
     }
 
     /** The character of the attempt this clip plays; null for an empty clip. Any lock state. */
