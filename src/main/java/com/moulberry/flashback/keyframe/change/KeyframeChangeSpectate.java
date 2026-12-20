@@ -21,7 +21,7 @@ import java.util.UUID;
  * the last pose it had.
  */
 public record KeyframeChangeSpectate(UUID target, boolean thirdPerson, float distance, float yawOffset, float pitchAngle,
-                                     SpectateFollow follow) implements KeyframeChange {
+                                     SpectateFollow follow, boolean showHand) implements KeyframeChange {
 
     @Override
     public void apply(KeyframeHandler keyframeHandler) {
@@ -54,6 +54,7 @@ public record KeyframeChangeSpectate(UUID target, boolean thirdPerson, float dis
         Vector3d position = new Vector3d(eye.x, eye.y - eyeHeight, eye.z);
         keyframeHandler.applyCameraPosition(position, yaw, pitch, 0.0);
         keyframeHandler.applyHiddenCameraEntity(this.thirdPerson ? null : this.target);
+        keyframeHandler.applyShownHand(this.thirdPerson || !this.showHand ? null : this.target);
     }
 
     private static Vec3 thirdPersonEye(ClientLevel level, Vec3 eye, float yaw, float pitch, double distance) {

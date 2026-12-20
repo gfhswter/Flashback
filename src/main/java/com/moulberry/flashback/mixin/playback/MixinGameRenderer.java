@@ -42,9 +42,16 @@ public abstract class MixinGameRenderer {
         }
     }
 
+    /** The player being spectated, or the one a first person keyframe with a visible arm looks out of. */
+    @org.spongepowered.asm.mixin.Unique
+    private static AbstractClientPlayer flashback$handPlayer() {
+        AbstractClientPlayer spectating = Flashback.getSpectatingPlayer();
+        return spectating != null ? spectating : com.moulberry.flashback.visuals.SpectateCamera.handPlayer();
+    }
+
     @WrapOperation(method = "renderItemInHand", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;getPlayerMode()Lnet/minecraft/world/level/GameType;"))
     public GameType getPlayerMode(MultiPlayerGameMode instance, Operation<GameType> original) {
-        AbstractClientPlayer spectatingPlayer = Flashback.getSpectatingPlayer();
+        AbstractClientPlayer spectatingPlayer = flashback$handPlayer();
         if (spectatingPlayer != null) {
             return Objects.requireNonNullElse(spectatingPlayer.gameMode(), GameType.SURVIVAL);
         }
@@ -55,10 +62,16 @@ public abstract class MixinGameRenderer {
     public void renderItemInHand_submitHandsWithItems(ItemInHandRenderer instance, final float frameInterp, final PoseStack poseStack,
         final SubmitNodeCollector submitNodeCollector, final LocalPlayer player, final int lightCoords, Operation<Void> original
     ) {
-        AbstractClientPlayer spectatingPlayer = Flashback.getSpectatingPlayer();
+        AbstractClientPlayer spectatingPlayer = flashback$handPlayer();
         if (spectatingPlayer != null) {
             Entity entity = this.minecraft.getCameraEntity() == null ? this.minecraft.player : this.minecraft.getCameraEntity();
             float frozenPartialTick = this.minecraft.level.tickRateManager().isEntityFrozen(entity) ? 1.0f : frameInterp;
+            if (Flashback.getSpectatingPlayer() == null) {
+                // The arm is made for wide screens. In a tall video it would be outside of the picture, so it moves in
+                var target = this.minecraft.gameRenderer.mainRenderTarget();
+                float aspect = (float) target.width / Math.max(1, target.height);
+                if (aspect < 1.0f) poseStack.translate(-0.45f * (1.0f - aspect), 0.0f, 0.0f);
+            }
             ((ItemInHandRendererExt)instance).flashback$renderHandsWithItems(frozenPartialTick, poseStack, submitNodeCollector, spectatingPlayer, lightCoords, null);
         } else {
             original.call(instance, frameInterp, poseStack, submitNodeCollector, player, lightCoords);

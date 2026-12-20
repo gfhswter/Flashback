@@ -69,6 +69,13 @@ public record MinecraftKeyframeHandler(Minecraft minecraft, boolean renderCamera
     }
 
     @Override
+    public void applyShownHand(java.util.UUID entity) {
+        if (!this.renderCameraOnly) {
+            com.moulberry.flashback.visuals.SpectateCamera.setHandInMainView(entity);
+        }
+    }
+
+    @Override
     public void applyHiddenCameraEntity(java.util.UUID entity) {
         if (!this.renderCameraOnly) {
             com.moulberry.flashback.visuals.SpectateCamera.setHiddenInMainView(entity);

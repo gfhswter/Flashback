@@ -21,6 +21,7 @@ import it.unimi.dsi.fastutil.ints.IntSet;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -71,6 +72,9 @@ public class SpectateCamera {
 
     private static volatile UUID hiddenInMainView = null;
     private static volatile UUID hiddenInRenderView = null;
+    // Whose arm is drawn in first person, when the keyframe asks for it
+    private static volatile UUID handInMainView = null;
+    private static volatile UUID handInRenderView = null;
 
     // Live spectating (not on the timeline): perspective to switch to once the camera has moved into the entity
     private static UUID pendingLiveTarget = null;
@@ -178,6 +182,8 @@ public class SpectateCamera {
         wantedFromServer.clear();
         hiddenInMainView = null;
         hiddenInRenderView = null;
+        handInMainView = null;
+        handInRenderView = null;
         pendingLiveTarget = null;
         pendingLiveType = null;
     }
@@ -229,10 +235,40 @@ public class SpectateCamera {
 
     public static void setHiddenInMainView(@Nullable UUID uuid) {
         hiddenInMainView = uuid;
+        handInMainView = null;
     }
 
     public static void setHiddenInRenderView(@Nullable UUID uuid) {
         hiddenInRenderView = uuid;
+        handInRenderView = null;
+    }
+
+    public static void setHandInMainView(@Nullable UUID uuid) {
+        handInMainView = uuid;
+    }
+
+    public static void setHandInRenderView(@Nullable UUID uuid) {
+        handInRenderView = uuid;
+    }
+
+    /** The player whose arm belongs in the view that is drawn now. */
+    @Nullable
+    public static AbstractClientPlayer handPlayer() {
+        AbstractClientPlayer player = playerOf(DualCamera.isRenderingSecondary() ? handInRenderView : handInMainView);
+        return player != null && isHidden(player) ? player : null;
+    }
+
+    /** The player whose held item is kept up to date every tick: there is one arm for both views. */
+    @Nullable
+    public static AbstractClientPlayer handPlayerForTick() {
+        AbstractClientPlayer player = playerOf(handInMainView);
+        return player != null ? player : playerOf(handInRenderView);
+    }
+
+    @Nullable
+    private static AbstractClientPlayer playerOf(@Nullable UUID uuid) {
+        ClientLevel level = Minecraft.getInstance().level;
+        return uuid != null && level != null && level.getEntities().get(uuid) instanceof AbstractClientPlayer player && !player.isRemoved() ? player : null;
     }
 
     public static boolean hasHiddenEntity() {

@@ -42,6 +42,8 @@ public class SpectateKeyframe extends Keyframe {
     public float pitchAngle;
     /** What the third person camera turns with. */
     public SpectateFollow follow;
+    /** In first person: the arm and what the entity holds are drawn, like the player sees them. */
+    public boolean showHand;
 
     public SpectateKeyframe(UUID target, boolean thirdPerson, float distance, float yawOffset, float pitchAngle, SpectateFollow follow) {
         this(target, thirdPerson, distance, yawOffset, pitchAngle, follow, InterpolationType.HOLD);
@@ -64,7 +66,9 @@ public class SpectateKeyframe extends Keyframe {
 
     @Override
     public Keyframe copy() {
-        return new SpectateKeyframe(this.target, this.thirdPerson, this.distance, this.yawOffset, this.pitchAngle, this.follow, this.interpolationType());
+        SpectateKeyframe copy = new SpectateKeyframe(this.target, this.thirdPerson, this.distance, this.yawOffset, this.pitchAngle, this.follow, this.interpolationType());
+        copy.showHand = this.showHand;
+        return copy;
     }
 
     @Override
@@ -80,6 +84,14 @@ public class SpectateKeyframe extends Keyframe {
         ImGui.sameLine();
         if (ImGui.radioButton(I18n.get("flashback.spectate_keyframe.third_person"), this.thirdPerson) && !this.thirdPerson) {
             update.accept(keyframe -> ((SpectateKeyframe) keyframe).thirdPerson = true);
+        }
+
+        if (!this.thirdPerson) {
+            if (ImGui.checkbox(I18n.get("flashback.spectate_keyframe.show_hand"), this.showHand)) {
+                boolean show = !this.showHand;
+                update.accept(keyframe -> ((SpectateKeyframe) keyframe).showHand = show);
+            }
+            ImGuiHelper.tooltip(I18n.get("flashback.spectate_keyframe.show_hand_tooltip"));
         }
 
         if (this.thirdPerson) {
@@ -128,7 +140,7 @@ public class SpectateKeyframe extends Keyframe {
 
     @Override
     public KeyframeChange createChange() {
-        return new KeyframeChangeSpectate(this.target, this.thirdPerson, this.distance, this.yawOffset, this.pitchAngle, this.follow);
+        return new KeyframeChangeSpectate(this.target, this.thirdPerson, this.distance, this.yawOffset, this.pitchAngle, this.follow, this.showHand);
     }
 
     @Override
@@ -157,7 +169,10 @@ public class SpectateKeyframe extends Keyframe {
                     follow = SpectateFollow.valueOf(jsonObject.get("follow").getAsString());
                 } catch (IllegalArgumentException ignored) {}
             }
-            return new SpectateKeyframe(target, thirdPerson, distance, yawOffset, pitchAngle, follow, InterpolationType.HOLD);
+            SpectateKeyframe keyframe = new SpectateKeyframe(target, thirdPerson, distance, yawOffset, pitchAngle, follow, InterpolationType.HOLD);
+            // Keyframes saved before this option existed stay as they were
+            keyframe.showHand = jsonObject.has("show_hand") && jsonObject.get("show_hand").getAsBoolean();
+            return keyframe;
         }
 
         @Override
@@ -169,6 +184,7 @@ public class SpectateKeyframe extends Keyframe {
             jsonObject.addProperty("yaw_offset", src.yawOffset);
             jsonObject.addProperty("pitch", src.pitchAngle);
             jsonObject.addProperty("follow", src.follow.name());
+            if (src.showHand) jsonObject.addProperty("show_hand", true);
             jsonObject.addProperty("type", "spectate");
             jsonObject.add("interpolation_type", context.serialize(src.interpolationType()));
             return jsonObject;

@@ -39,6 +39,10 @@ public interface KeyframeHandler {
     default void applyCameraShake(float frequencyX, float amplitudeX, float frequencyY, float amplitudeY) {
     }
 
+    /** The player whose arm is drawn in first person, or null. Called after {@link #applyHiddenCameraEntity}. */
+    default void applyShownHand(UUID entity) {
+    }
+
     /**
      * Flashback 3.0: the entity the camera is inside of (first person spectate keyframe), which should not be
      * drawn. Called right after applyCameraPosition; null means none.

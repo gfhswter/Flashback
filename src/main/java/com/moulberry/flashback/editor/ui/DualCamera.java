@@ -96,6 +96,7 @@ public class DualCamera {
         float tick = replayServer.replayPaused ? TimelineWindow.getCursorTick() : (float) replayServer.getPartialReplayTick();
         editorState.applyKeyframes(capture, tick);
         com.moulberry.flashback.visuals.SpectateCamera.setHiddenInRenderView(capture.hiddenEntity);
+        com.moulberry.flashback.visuals.SpectateCamera.setHandInRenderView(capture.shownHand);
         return capture.position != null;
     }
 
@@ -264,6 +265,7 @@ public class DualCamera {
         double yaw, pitch, roll;
         Float fov;
         java.util.UUID hiddenEntity;
+        java.util.UUID shownHand;
         boolean hasShake;
         float shakeXFrequency, shakeXAmplitude, shakeYFrequency, shakeYAmplitude;
 
@@ -272,6 +274,7 @@ public class DualCamera {
             this.yaw = this.pitch = this.roll = 0;
             this.fov = null;
             this.hiddenEntity = null;
+            this.shownHand = null;
             this.hasShake = false;
         }
 
@@ -298,6 +301,12 @@ public class DualCamera {
             this.pitch = pitch;
             this.roll = roll;
             this.hiddenEntity = null;
+            this.shownHand = null;
+        }
+
+        @Override
+        public void applyShownHand(java.util.UUID entity) {
+            this.shownHand = entity;
         }
 
         @Override

@@ -96,9 +96,11 @@ public abstract class MixinItemInHandRenderer implements ItemInHandRendererExt {
     @Override
     public void flashback$renderHandsWithItems(float partialTick, PoseStack poseStack, SubmitNodeCollector submitNodeCollector, AbstractClientPlayer clientPlayer, int i, @Nullable Set<InteractionHand> renderableArms) {
         EditorState editorState = EditorStateManager.getCurrent();
-        if (editorState != null && editorState.isEntityHidden(clientPlayer)) {
+        // Looking out of somebody's eyes hides their body, not the arm
+        if (editorState != null && editorState.isEntityHidden(clientPlayer) && !com.moulberry.flashback.visuals.SpectateCamera.isHidden(clientPlayer)) {
             return;
         }
+        if (!clientPlayer.getUUID().equals(this.lastSpectatingPlayer)) this.holdItemsOf(clientPlayer);
 
         float m;
         float l;
@@ -134,6 +136,7 @@ public abstract class MixinItemInHandRenderer implements ItemInHandRendererExt {
     @Inject(method = "renderPlayerArm", at = @At(value = "FIELD", target = "Lnet/minecraft/client/renderer/ItemInHandRenderer;entityRenderDispatcher:Lnet/minecraft/client/renderer/entity/EntityRenderDispatcher;", opcode = Opcodes.GETFIELD))
     public void renderPlayerArm(CallbackInfo ci, @Local LocalRef<AbstractClientPlayer> player) {
         AbstractClientPlayer spectatingPlayer = Flashback.getSpectatingPlayer();
+        if (spectatingPlayer == null) spectatingPlayer = com.moulberry.flashback.visuals.SpectateCamera.handPlayer();
         if (spectatingPlayer != null) {
             player.set(spectatingPlayer);
         }
@@ -142,9 +145,19 @@ public abstract class MixinItemInHandRenderer implements ItemInHandRendererExt {
     @Unique
     private UUID lastSpectatingPlayer = null;
 
+    @Unique
+    private void holdItemsOf(AbstractClientPlayer player) {
+        this.lastSpectatingPlayer = player.getUUID();
+        this.mainHandItem = player.getMainHandItem();
+        this.offHandItem = player.getOffhandItem();
+        this.oMainHandHeight = this.mainHandHeight = 1.0f;
+        this.oOffHandHeight = this.offHandHeight = 1.0f;
+    }
+
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
     public void tick(CallbackInfo ci) {
         AbstractClientPlayer spectatingPlayer = Flashback.getSpectatingPlayer();
+        if (spectatingPlayer == null && Flashback.isInReplay()) spectatingPlayer = com.moulberry.flashback.visuals.SpectateCamera.handPlayerForTick();
         if (spectatingPlayer == null) {
             this.lastSpectatingPlayer = null;
         } else {
@@ -152,11 +165,7 @@ public abstract class MixinItemInHandRenderer implements ItemInHandRendererExt {
             ItemStack newOffHandItem = spectatingPlayer.getOffhandItem();
 
             if (!spectatingPlayer.getUUID().equals(lastSpectatingPlayer)) {
-                this.lastSpectatingPlayer = spectatingPlayer.getUUID();
-                this.mainHandItem = newMainHandItem;
-                this.offHandItem = newOffHandItem;
-                this.oMainHandHeight = this.mainHandHeight = 1.0f;
-                this.oOffHandHeight = this.offHandHeight = 1.0f;
+                this.holdItemsOf(spectatingPlayer);
                 ci.cancel();
                 return;
             }
