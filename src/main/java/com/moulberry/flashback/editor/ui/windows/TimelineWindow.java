@@ -599,8 +599,10 @@ public class TimelineWindow {
 
             handleKeyPresses(replayServer, cursorTicks, totalTicks);
 
-            boolean leftClicked = ImGui.isMouseClicked(ImGuiMouseButton.Left);
-            boolean rightClicked = ImGui.isMouseClicked(ImGuiMouseButton.Right);
+            // Flashback 3.0: a click in a window lying over the timeline is not a click on the timeline
+            boolean onTimeline = ImGui.isWindowHovered(ImGuiHoveredFlags.RootAndChildWindows | ImGuiHoveredFlags.AllowWhenBlockedByPopup | ImGuiHoveredFlags.AllowWhenBlockedByActiveItem);
+            boolean leftClicked = onTimeline && ImGui.isMouseClicked(ImGuiMouseButton.Left);
+            boolean rightClicked = onTimeline && ImGui.isMouseClicked(ImGuiMouseButton.Right);
             if (leftClicked && hoveredMarker != null) {
                 replayServer.goToReplayTick(hoveredMarkerTick);
                 if (hoveredMarker.position() != null) {

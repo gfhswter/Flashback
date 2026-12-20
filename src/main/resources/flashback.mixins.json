@@ -11,6 +11,8 @@
     "MixinLevelRenderer",
     "MixinMinecraft",
     "MixinMouseHandler",
+    "worldbuild.MixinBuildKeyboard",
+    "worldbuild.MixinBuildMouse",
     "MixinPlayerInfo",
     "MixinWindow",
     "audio.MixinAudioLibrary",

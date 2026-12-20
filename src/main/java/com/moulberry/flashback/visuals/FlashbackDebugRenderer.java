@@ -34,6 +34,11 @@ public class FlashbackDebugRenderer implements DebugRenderer.SimpleDebugRenderer
             return;
         }
 
+        if (!Flashback.isExporting() && !com.moulberry.flashback.editor.ui.DualCamera.isRenderingSecondary()) {
+            com.moulberry.flashback.worldbuild.SelectionFrame.render();
+            com.moulberry.flashback.worldbuild.PastePreview.renderBox();
+        }
+
         if (Flashback.isExporting() || !ReplayUI.isActive() || com.moulberry.flashback.editor.ui.DualCamera.isRenderingSecondary()) {
             return;
         }

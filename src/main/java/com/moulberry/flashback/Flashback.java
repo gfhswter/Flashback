@@ -184,6 +184,9 @@ public class Flashback implements ModInitializer, ClientModInitializer {
     // Flashback 3.0: F4 toggles between spectator (the editor) and creative (edit the world) while in a replay
     public static final KeyMapping toggleEditModeKeyBind = KeyMappingHelper.registerKeyMapping(new KeyMapping("flashback.keybind.toggle_edit_mode",
         InputConstants.Type.KEYSYM, org.lwjgl.glfw.GLFW.GLFW_KEY_F4, category));
+    // Flashback 3.0: in edit mode, what WorldEdit has copied at the crosshair before it is pasted
+    public static final KeyMapping pastePreviewKeyBind = KeyMappingHelper.registerKeyMapping(new KeyMapping("flashback.keybind.paste_preview",
+        InputConstants.Type.KEYSYM, InputConstants.KEY_V, category));
 
     public static final Identifier RECORDING_INFO_DEBUG_SCREEN_ID = createIdentifier("recording_info");
 
@@ -291,6 +294,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         com.moulberry.flashback.worldexport.ReplayWorldExporter.register();
         com.moulberry.flashback.overdub.OverdubSession.register();
         com.moulberry.flashback.worldbuild.BuildCommands.register();
+        com.moulberry.flashback.worldbuild.BuildTools.register();
 
         Path recordingFolder = TempFolderProvider.getTypedTempFolder(TempFolderProvider.TempFolderType.RECORDING);
         if (Files.exists(recordingFolder)) {
@@ -683,6 +687,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
                 addMarker(Flashback.config.marker.markerOptions4);
             }
             com.moulberry.flashback.worldbuild.BuildTimeline.tickKeys();
+            com.moulberry.flashback.worldbuild.BuildTools.tickClient();
             while (toggleEditModeKeyBind.consumeClick()) {
                 toggleReplayEditMode();
             }

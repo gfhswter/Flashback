@@ -71,7 +71,6 @@ import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.saveddata.maps.MapItemSavedData;
@@ -638,6 +637,9 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
     }
 
     private void applyLightData(LevelLightEngine levelLightEngine, int x, int z, ClientboundLightUpdatePacketData clientboundLightUpdatePacketData) {
+        // Flashback 3.0: as a client does. Without it, sections that are empty in the recording start out pitch black
+        // when something is built in them (a build clip or a take high above the ground)
+        levelLightEngine.setLightEnabled(new ChunkPos(x, z), true);
         levelLightEngine.retainData(new ChunkPos(x, z), true);
 
         BitSet skyYMask = clientboundLightUpdatePacketData.getSkyYMask();
@@ -654,8 +656,7 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
             // Initialize light
             LevelChunk chunkAccess = this.level().getChunk(x, z);
             chunkAccess.initializeLightSources();
-            boolean isLightCorrect = chunkAccess.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT) && chunkAccess.isLightCorrect();
-            ((ThreadedLevelLightEngine)levelLightEngine).initializeLight(chunkAccess, isLightCorrect).thenRun(() -> {
+            ((ThreadedLevelLightEngine)levelLightEngine).initializeLight(chunkAccess, true).thenRun(() -> {
                 // Send light data
                 LevelChunk chunkAccess2 = this.level().getChunk(x, z);
                 chunkAccess2.setLightCorrect(true);
@@ -672,12 +673,16 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
     }
 
     private void readSectionList(int x, int z, LevelLightEngine levelLightEngine, LightLayer lightLayer, BitSet yMask, BitSet emptyYMask, Iterator<byte[]> iterator) {
+        int highest = Math.max(yMask.length(), emptyYMask.length());
         for (int index = 0; index < levelLightEngine.getLightSectionCount(); index++) {
             int y = levelLightEngine.getMinLightSection() + index;
             boolean hasData = yMask.get(index);
             boolean isEmpty = emptyYMask.get(index);
             if (hasData || isEmpty) {
                 levelLightEngine.queueSectionData(lightLayer, SectionPos.of(x, y, z), hasData ? new DataLayer(iterator.next().clone()) : new DataLayer());
+            } else if (index >= highest && levelLightEngine.getLayerListener(lightLayer).getDataLayerData(SectionPos.of(x, y, z)) != null) {
+                // Open sky in the recording, but something was built here before: its shadow goes away with it
+                levelLightEngine.queueSectionData(lightLayer, SectionPos.of(x, y, z), lightLayer == LightLayer.SKY ? new DataLayer(15) : new DataLayer());
             }
         }
     }

@@ -2,6 +2,7 @@ classTweaker v1 official
 
 # Options
 accessible class net/minecraft/client/OptionInstance$IntRangeBase
+accessible field net/minecraft/client/renderer/texture/SpriteContents originalImage Lcom/mojang/blaze3d/platform/NativeImage;
 
 # Client data
 accessible class net/minecraft/client/multiplayer/ClientChunkCache$Storage

@@ -467,6 +467,10 @@ public final class OverdubSession {
 
     private static void tick(Minecraft minecraft) {
         removeLeftoverWorlds(minecraft);
+        if (openOnNextTick != null) {
+            openPendingReplay();
+            return;
+        }
         while (Flashback.retakeOverdubKeyBind.consumeClick()) {
             if (stage == Stage.RECORDING) retake();
         }
@@ -915,6 +919,24 @@ public final class OverdubSession {
         return true;
     }
 
+    /**
+     * The replay to go back to on the next client tick. Saving ends in a task of the client thread, and leaving a world
+     * from inside such a task can wait forever for a server resource pack that is being unloaded by another task.
+     */
+    private static @Nullable Context openOnNextTick = null;
+
+    private static void openPendingReplay() {
+        Context active = openOnNextTick;
+        if (active == null) return;
+        openOnNextTick = null;
+        if (context != active || stage != Stage.RETURNING) return;
+        try {
+            Flashback.openReplayWorld(active.replayPath);
+        } catch (Exception e) {
+            fail(e);
+        }
+    }
+
     private static void returnToReplay(Context active) {
         // A take held for an attempt that won't start here
         if (OverdubRecorder.isHoldingWorld()) OverdubRecorder.cancel();
@@ -923,7 +945,7 @@ public final class OverdubSession {
         lap("saving the take");
         stage = Stage.RETURNING;
         deadline = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(5);
-        Flashback.openReplayWorld(active.replayPath);
+        openOnNextTick = active;
     }
 
     private static void restorePreviousTakes(Context active) {

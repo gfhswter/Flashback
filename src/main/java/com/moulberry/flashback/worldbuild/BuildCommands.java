@@ -8,18 +8,20 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.moulberry.flashback.playback.ReplayServer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.TagValueInput;
 import org.jetbrains.annotations.Nullable;
 
@@ -44,6 +46,15 @@ public final class BuildCommands {
                 int[] box = selection(context.getSource().getPlayerOrException());
                 if (box == null) throw new IllegalStateException("Nothing is selected. Use the WorldEdit wand or //pos1 and //pos2");
                 return describe(box);
+            })))
+            .then(Commands.literal("preview").executes(context -> answer(context.getSource(), () -> {
+                if (!BuildTools.hasWorldEdit()) throw new IllegalStateException("WorldEdit is needed for this");
+                BuildShape shape = WorldEditBridge.clipboard(context.getSource().getPlayerOrException());
+                if (shape == null) throw new IllegalStateException("Nothing is copied. Use //copy or //schem load first");
+                Minecraft.getInstance().execute(() -> PastePreview.start(shape, false));
+                JsonObject result = new JsonObject();
+                result.addProperty("blocks", shape.count());
+                return result;
             })))
             .then(Commands.literal("place").then(Commands.argument("json", StringArgumentType.greedyString()).executes(context -> answer(context.getSource(), () -> {
                 String text = StringArgumentType.getString(context, "json").trim();
@@ -92,32 +103,10 @@ public final class BuildCommands {
 
     /**
      * The box the player selected with WorldEdit: min x, y, z, max x, y, z; null without WorldEdit or a finished selection.
-     * By reflection, so the mod needs no WorldEdit to be built or to run.
      */
     public static int @Nullable [] selection(ServerPlayer player) {
-        if (!FabricLoader.getInstance().isModLoaded("worldedit")) return null;
-        try {
-            Object worldEdit = Class.forName("com.sk89q.worldedit.WorldEdit").getMethod("getInstance").invoke(null);
-            Object sessions = worldEdit.getClass().getMethod("getSessionManager").invoke(worldEdit);
-            Class<?> adapters = Class.forName("com.sk89q.worldedit.fabric.FabricAdapter");
-            Object actor = adapters.getMethod("fromNativePlayer", ServerPlayer.class).invoke(adapters.getMethod("get").invoke(null), player);
-            Class<?> owner = Class.forName("com.sk89q.worldedit.session.SessionOwner"), world = Class.forName("com.sk89q.worldedit.world.World");
-            Object session = sessions.getClass().getMethod("get", owner).invoke(sessions, actor);
-            Object selectionWorld = session.getClass().getMethod("getSelectionWorld").invoke(session);
-            if (selectionWorld == null || !(boolean) session.getClass().getMethod("isSelectionDefined", world).invoke(session, selectionWorld)) return null;
-            Object region = session.getClass().getMethod("getSelection", world).invoke(session, selectionWorld);
-            Class<?> regions = Class.forName("com.sk89q.worldedit.regions.Region"), vector = Class.forName("com.sk89q.worldedit.math.BlockVector3");
-            int[] box = new int[6];
-            for (int i = 0; i < 2; i++) {
-                Object corner = regions.getMethod(i == 0 ? "getMinimumPoint" : "getMaximumPoint").invoke(region);
-                box[i * 3] = (int) vector.getMethod("x").invoke(corner);
-                box[i * 3 + 1] = (int) vector.getMethod("y").invoke(corner);
-                box[i * 3 + 2] = (int) vector.getMethod("z").invoke(corner);
-            }
-            return box;
-        } catch (ReflectiveOperationException exception) {
-            throw new IllegalStateException("This version of WorldEdit can't be asked for its selection: " + exception, exception);
-        }
+        WorldEditBridge.Selection selection = BuildTools.hasWorldEdit() ? WorldEditBridge.selection(player) : null;
+        return selection == null ? null : selection.box();
     }
 
     /**
@@ -161,19 +150,39 @@ public final class BuildCommands {
             for (var entry : blocks.entrySet()) {
                 BlockPos pos = entry.getKey();
                 if (!level.isInWorldBounds(pos)) continue;
-                var block = entry.getValue();
-                // As they are written: neighbours don't change each other's shape and nothing drops
-                level.setBlock(pos, block.blockState(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
-                if (block.nbt() != null) {
-                    BlockEntity entity = level.getBlockEntity(pos);
-                    if (entity != null) entity.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), block.nbt()));
-                }
+                set(level, pos, entry.getValue().blockState(), entry.getValue().nbt());
                 placed++;
             }
         } finally {
             replay.buildEdits().endAction();
         }
         return placed;
+    }
+
+    /** Places a shape as one undo step of the timeline, its smallest corner at {@code corner}. @return how many blocks were set */
+    public static int place(ServerLevel level, BlockPos corner, BuildShape shape) {
+        if (!(level.getServer() instanceof ReplayServer replay)) throw new IllegalStateException("Not a replay");
+        int[] placed = {0};
+        replay.buildEdits().beginAction();
+        try {
+            shape.forEach((x, y, z, state, data) -> {
+                BlockPos pos = corner.offset(x, y, z);
+                if (!level.isInWorldBounds(pos)) return;
+                set(level, pos, state, data);
+                placed[0]++;
+            });
+        } finally {
+            replay.buildEdits().endAction();
+        }
+        return placed[0];
+    }
+
+    private static void set(ServerLevel level, BlockPos pos, BlockState state, @Nullable CompoundTag data) {
+        // As they are written: neighbours don't change each other's shape and nothing drops
+        level.setBlock(pos, state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
+        if (data == null) return;
+        BlockEntity entity = level.getBlockEntity(pos);
+        if (entity != null) entity.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), data));
     }
 
     private static BlockStateParser.BlockResult block(ServerLevel level, Map<String, BlockStateParser.BlockResult> parsed, String text) throws CommandSyntaxException {
