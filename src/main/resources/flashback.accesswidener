@@ -37,6 +37,8 @@ mutable field net/minecraft/network/protocol/game/ClientboundLevelChunkWithLight
 
 accessible field net/minecraft/client/multiplayer/ClientLevel$ClientLevelData isFlat Z
 accessible field net/minecraft/client/multiplayer/ClientLevel lightUpdateQueue Ljava/util/Deque;
+accessible field net/minecraft/client/multiplayer/ClientLevel destroyingBlocks Lit/unimi/dsi/fastutil/ints/Int2ObjectMap;
+accessible field net/minecraft/client/multiplayer/ClientLevel destructionProgress Lit/unimi/dsi/fastutil/longs/Long2ObjectMap;
 
 # Entity
 accessible field net/minecraft/network/syncher/SynchedEntityData itemsById [Lnet/minecraft/network/syncher/SynchedEntityData$DataItem;

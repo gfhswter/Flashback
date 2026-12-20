@@ -16,6 +16,7 @@ import com.moulberry.flashback.keyframe.handler.ReplayServerKeyframeHandler;
 import com.moulberry.flashback.keyframe.impl.BlockOverrideKeyframe;
 import com.moulberry.flashback.keyframe.types.BlockOverrideKeyframeType;
 import com.moulberry.flashback.packet.FlashbackAccurateEntityPosition;
+import com.moulberry.flashback.packet.FlashbackClearBlockCracks;
 import com.moulberry.flashback.packet.FlashbackClearEntities;
 import com.moulberry.flashback.packet.FlashbackClearParticles;
 import com.moulberry.flashback.packet.FlashbackForceClientTick;
@@ -1792,6 +1793,9 @@ public class ReplayServer extends IntegratedServer {
 
     private void playSnapshot(PlayableChunk playableChunk) {
         this.processedSnapshot = true;
+        for (ReplayPlayer replayViewer : this.replayViewers) {
+            ServerPlayNetworking.send(replayViewer, FlashbackClearBlockCracks.INSTANCE);
+        }
 
         ReplayReader replayReader = this.useChunk(playableChunk);
         boolean changedSegment = playableChunk.segment != this.lastSnapshotSegment;

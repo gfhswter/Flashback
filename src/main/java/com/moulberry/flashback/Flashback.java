@@ -24,6 +24,7 @@ import com.moulberry.flashback.ext.MinecraftExt;
 import com.moulberry.flashback.keyframe.KeyframeRegistry;
 import com.moulberry.flashback.keyframe.types.*;
 import com.moulberry.flashback.packet.FlashbackAccurateEntityPosition;
+import com.moulberry.flashback.packet.FlashbackClearBlockCracks;
 import com.moulberry.flashback.packet.FlashbackClearEntities;
 import com.moulberry.flashback.packet.FlashbackClearParticles;
 import com.moulberry.flashback.packet.FinishedServerTick;
@@ -249,6 +250,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
 
         PayloadTypeRegistry.clientboundPlay().register(FlashbackForceClientTick.TYPE, StreamCodec.unit(FlashbackForceClientTick.INSTANCE));
         PayloadTypeRegistry.clientboundPlay().register(FlashbackClearParticles.TYPE, StreamCodec.unit(FlashbackClearParticles.INSTANCE));
+        PayloadTypeRegistry.clientboundPlay().register(FlashbackClearBlockCracks.TYPE, StreamCodec.unit(FlashbackClearBlockCracks.INSTANCE));
         PayloadTypeRegistry.clientboundPlay().register(FlashbackClearEntities.TYPE, StreamCodec.unit(FlashbackClearEntities.INSTANCE));
         PayloadTypeRegistry.clientboundPlay().register(FlashbackInstantlyLerp.TYPE, StreamCodec.unit(FlashbackInstantlyLerp.INSTANCE));
         PayloadTypeRegistry.clientboundPlay().register(FlashbackRemoteSelectHotbarSlot.TYPE, FlashbackRemoteSelectHotbarSlot.STREAM_CODEC);
@@ -366,6 +368,15 @@ public class Flashback implements ModInitializer, ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(FlashbackClearParticles.TYPE, (payload, context) -> {
             if (Flashback.isInReplay()) {
                 Minecraft.getInstance().particleEngine.clearParticles();
+            }
+        });
+
+        // Half-mined blocks of a later moment would otherwise keep their cracks after jumping back
+        ClientPlayNetworking.registerGlobalReceiver(FlashbackClearBlockCracks.TYPE, (payload, context) -> {
+            var level = Minecraft.getInstance().level;
+            if (Flashback.isInReplay() && level != null) {
+                level.destroyingBlocks.clear();
+                level.destructionProgress.clear();
             }
         });
 
