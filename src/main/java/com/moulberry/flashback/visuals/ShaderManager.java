@@ -44,6 +44,21 @@ public class ShaderManager {
                       .build()
     );
 
+    /** Copies only the colour and leaves the target's alpha alone, for a picture that has to stay opaque. */
+    public static final RenderPipeline COPY_SCREEN_COLOUR_WITH_UV = RenderPipelines.register(
+        RenderPipeline.builder()
+                      .withLocation(Identifier.fromNamespaceAndPath("flashback", "pipeline/copy_screen_colour_with_uv"))
+                      .withVertexShader(Identifier.fromNamespaceAndPath("flashback", "core/blit_screen_old"))
+                      .withFragmentShader(Identifier.fromNamespaceAndPath("flashback", "core/blit_screen_old"))
+                      .withBindGroupLayout(BindGroupLayouts.IN_SAMPLER)
+                      .withDepthStencilState(Optional.empty())
+                      .withColorTargetState(new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR))
+                      .withCull(false)
+                      .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
+                      .withPrimitiveTopology(PrimitiveTopology.QUADS)
+                      .build()
+    );
+
     public static final RenderPipeline BLIT_SCREEN_ROUND_ALPHA = RenderPipelines.register(
         RenderPipeline.builder()
                       .withLocation(Identifier.fromNamespaceAndPath("flashback", "pipeline/flashback_blit_screen_round_alpha"))

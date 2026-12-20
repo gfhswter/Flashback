@@ -191,7 +191,7 @@ public class DualCamera {
             minecraft.gameRenderer.render(deltaTracker, true);
 
             renderTarget = FramebufferUtils.resizeOrCreateFramebuffer(renderTarget, mainTarget.width, mainTarget.height, false);
-            FramebufferUtils.blitTo(mainTarget.getColorTextureView(), renderTarget, 0, 0, 1, 1);
+            FramebufferUtils.copyOpaque(mainTarget.getColorTextureView(), renderTarget);
             renderTargetValid = true;
         } catch (Throwable t) {
             Flashback.LOGGER.error("Dual camera: failed to render the render camera view, turning live preview off", t);

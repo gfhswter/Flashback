@@ -3,6 +3,7 @@ package com.moulberry.flashback;
 import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.PrimitiveTopology;
 import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderPass;
@@ -47,6 +48,19 @@ public class FramebufferUtils {
     }
 
     public static void blitTo(GpuTextureView from, RenderTarget to, float x1, float y1, float x2, float y2) {
+        blitTo(ShaderManager.BLIT_SCREEN_WITH_UV, from, to, x1, y1, x2, y2);
+    }
+
+    /**
+     * Makes an opaque copy of a rendered frame. The game leaves leftover alpha below 1 in the main target (sky, fog,
+     * grass), which the window ignores. Blending with it would mix the copy with whatever the target held before.
+     */
+    public static void copyOpaque(GpuTextureView from, RenderTarget to) {
+        clear(to, BLACK_CLEAR_COLOUR);
+        blitTo(ShaderManager.COPY_SCREEN_COLOUR_WITH_UV, from, to, 0, 0, 1, 1);
+    }
+
+    private static void blitTo(RenderPipeline pipeline, GpuTextureView from, RenderTarget to, float x1, float y1, float x2, float y2) {
         try (ByteBufferBuilder byteBufferBuilder = new ByteBufferBuilder(256)) {
             BufferBuilder builder = new BufferBuilder(byteBufferBuilder, PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_TEX);
             builder.addVertex(x1*2-1, -(y2*2-1), 0.0f).setUv(0.0f, 0.0f);
@@ -61,7 +75,7 @@ public class FramebufferUtils {
                 GpuBuffer indexBuffer = autoStorageIndexBuffer.getBuffer(6);
 
                 try (RenderPass renderPass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(() -> "flashback blit", to.getColorTextureView(), Optional.empty())) {
-                    renderPass.setPipeline(ShaderManager.BLIT_SCREEN_WITH_UV);
+                    renderPass.setPipeline(pipeline);
                     RenderSystem.bindDefaultUniforms(renderPass);
                     renderPass.setVertexBuffer(0, drawBuffer.getVertexBuffer().slice());
                     renderPass.setIndexBuffer(indexBuffer, autoStorageIndexBuffer.type());
