@@ -879,6 +879,84 @@ public class ReplayServer extends IntegratedServer {
         }
     }
 
+    private java.util.concurrent.CompletableFuture<RecordedTerrain> recordedTerrain;
+
+    /** Replay server thread: starts looking for all terrain of the recording, so it is known once it is needed. */
+    public java.util.concurrent.CompletableFuture<RecordedTerrain> findRecordedTerrain() {
+        if (this.recordedTerrain == null) {
+            TreeMap<Integer, PlayableChunk> recording = new TreeMap<>(this.playableChunksByStart);
+            var registries = this.registryAccess();
+            var codec = this.gamePacketCodec;
+            this.recordedTerrain = java.util.concurrent.CompletableFuture.supplyAsync(() -> RecordedTerrain.read(recording, registries, codec));
+        }
+        return this.recordedTerrain;
+    }
+
+    private PlayableChunk recordingAt(int tick) {
+        Map.Entry<Integer, PlayableChunk> entry = this.playableChunksByStart.floorEntry(Math.max(0, tick));
+        return entry == null ? this.playableChunksByStart.firstEntry().getValue() : entry.getValue();
+    }
+
+    /**
+     * Replay server thread: the chunks the recording has anywhere in this world and {@code skip} doesn't know, as they
+     * were around {@code tick}; the {@code limit} nearest to {@code center}.
+     */
+    public it.unimi.dsi.fastutil.longs.Long2ObjectMap<ClientboundLevelChunkWithLightPacket> recordedChunks(ResourceKey<Level> dimension, int tick,
+            ChunkPos center, java.util.function.LongPredicate skip, int limit) {
+        RecordedTerrain terrain = this.findRecordedTerrain().join();
+        PlayableChunk recording = this.recordingAt(tick);
+        it.unimi.dsi.fastutil.longs.LongArrayList places = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        for (long pos : terrain.places(recording.segment, dimension)) if (!skip.test(pos)) places.add(pos);
+        places.sort((a, b) -> Double.compare(Math.hypot(ChunkPos.getX(a) - center.x(), ChunkPos.getZ(a) - center.z()),
+            Math.hypot(ChunkPos.getX(b) - center.x(), ChunkPos.getZ(b) - center.z())));
+        if (places.size() > limit) places.size(limit);
+        // In the order of the cache, its files are read one after another
+        it.unimi.dsi.fastutil.ints.IntArrayList indices = new it.unimi.dsi.fastutil.ints.IntArrayList();
+        for (long pos : places) indices.add(terrain.at(recording.segment, dimension, pos, tick));
+        indices.sort(null);
+        var found = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<ClientboundLevelChunkWithLightPacket>();
+        for (int index : indices) {
+            ClientboundLevelChunkWithLightPacket packet = recording.chunkCache.getOrLoad(index, this.registryAccess(), this.gamePacketCodec);
+            if (packet != null) found.put(ChunkPos.pack(packet.getX(), packet.getZ()), packet);
+        }
+        return found;
+    }
+
+    /**
+     * Replay server thread: terrain around a place that the recording has at some other time but didn't have loaded
+     * until now. A take can go there; without this its character would walk over nothing.
+     */
+    public void showRecordedTerrain(ServerLevel level, ChunkPos center, int radius, int limit) {
+        if (level != this.gamePacketHandler.level()) return;
+        var sendable = (com.moulberry.flashback.ext.ServerLevelExt) level;
+        RecordedTerrain terrain = null;
+        PlayableChunk recording = this.recordingAt(this.currentTick);
+        int shown = 0;
+        for (int ring = 0; ring <= radius; ring++) {
+            for (int x = -ring; x <= ring; x++) {
+                for (int z = -ring; z <= ring; z++) {
+                    if (Math.max(Math.abs(x), Math.abs(z)) != ring) continue;
+                    long pos = ChunkPos.pack(center.x() + x, center.z() + z);
+                    if (sendable.flashback$shouldSendChunk(pos)) continue;
+                    if (terrain == null) {
+                        var finding = this.findRecordedTerrain();
+                        if (Flashback.EXPORT_JOB == null && !finding.isDone()) return;
+                        terrain = finding.join();
+                    }
+                    int index = terrain.at(recording.segment, level.dimension(), pos, this.currentTick);
+                    ClientboundLevelChunkWithLightPacket packet = index < 0 ? null
+                        : recording.chunkCache.getOrLoad(index, this.registryAccess(), this.gamePacketCodec);
+                    if (packet == null) continue;
+                    packet.handle(this.gamePacketHandler);
+                    if (level.getChunk(packet.getX(), packet.getZ()) instanceof LevelChunkExt ext) {
+                        ext.flashback$setCachedChunkId(recording.uniqueCachedChunkId(index));
+                    }
+                    if (++shown >= limit) return;
+                }
+            }
+        }
+    }
+
     private static boolean doesCachedChunkIdMatch(LevelChunk chunk, int chunkId) {
         if (chunk instanceof LevelChunkExt ext) {
             return ext.flashback$getCachedChunkId() == chunkId;

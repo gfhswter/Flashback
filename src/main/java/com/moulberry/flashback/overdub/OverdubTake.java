@@ -16,7 +16,7 @@ import java.util.UUID;
 public record OverdubTake(UUID replayUuid, UUID id, @Nullable UUID actorUuid, String name, int startTick,
                           long createdAtMillis, String dimension, @Nullable GameProfile profile,
                           @Nullable UUID replacedPlayer, List<Frame> frames) {
-    public static final int MAX_DURATION_TICKS = 20 * 60 * 30;
+    public static final int MAX_DURATION_TICKS = 20 * 60 * 120;
 
     public OverdubTake {
         Objects.requireNonNull(replayUuid);
@@ -26,7 +26,9 @@ public record OverdubTake(UUID replayUuid, UUID id, @Nullable UUID actorUuid, St
         if (name.isEmpty() || name.length() > 128 || startTick < 0 || startTick > Integer.MAX_VALUE - MAX_DURATION_TICKS) {
             throw new IllegalArgumentException("Invalid overdub name or start tick");
         }
-        frames = List.copyOf(frames);
+        // Frames in a file are checked as they are read, a long take is never all in memory
+        boolean paged = frames instanceof OverdubFrames;
+        if (!paged) frames = List.copyOf(frames);
         if (frames.isEmpty() || frames.size() > MAX_DURATION_TICKS) {
             throw new IllegalArgumentException("Invalid overdub duration");
         }
@@ -38,7 +40,7 @@ public record OverdubTake(UUID replayUuid, UUID id, @Nullable UUID actorUuid, St
         } else if (actorUuid != null || replacedPlayer != null) {
             throw new IllegalArgumentException("A take without an actor can't have an actor identity");
         }
-        for (int i = 0; i < frames.size(); i++) {
+        for (int i = 0; i < (paged ? 0 : frames.size()); i++) {
             Frame frame = frames.get(i);
             if (frame.tick() != i) {
                 throw new IllegalArgumentException("Overdub frames must be consecutive");

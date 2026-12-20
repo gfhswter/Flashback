@@ -108,7 +108,9 @@ public class EditorStateManager {
             for (var reference : takes) known.add(reference.id);
             for (var recovered : com.moulberry.flashback.overdub.OverdubStore.list(currentUuid, known)) {
                 if (known.add(recovered.id)) {
-                    recovered.enabled = false;
+                    // A take cut off by a crash goes onto the timeline (OverdubClips.ensureClips), so it is seen
+                    recovered.enabled = com.moulberry.flashback.overdub.OverdubStore.wasUnfinished(recovered.id);
+                    if (recovered.enabled) recovered.name = net.minecraft.client.resources.language.I18n.get("flashback.overdub.recovered", recovered.name);
                     takes.add(recovered);
                     current.markDirty();
                 }

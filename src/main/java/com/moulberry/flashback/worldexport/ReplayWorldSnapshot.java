@@ -38,9 +38,13 @@ import java.util.UUID;
 /** A detached, registry-aware copy of the loaded replay scene, captured on its server thread. */
 public record ReplayWorldSnapshot(ResourceKey<Level> dimension, List<Chunk> chunks, List<CapturedEntity> entities,
                                   Vec3 position, float yRot, float xRot, long dayTime, boolean raining,
-                                  boolean thundering, @Nullable PlayerState playerState) {
+                                  boolean thundering, @Nullable PlayerState playerState,
+                                  @Nullable TakeTerrain.Source moreTerrain) {
 
     private static final int SEARCH_RADIUS = 64;
+    // How much more terrain of the recording a take keeps ready, nearest first; about 1600 blocks to every side
+    private static final int MORE_CHUNKS = 40_000;
+    private static final long BYTES_PER_CHUNK = 60_000;
 
     public record Chunk(int x, int z, int minSectionY, LevelChunkSection[] sections, List<CompoundTag> blockEntities) {}
 
@@ -123,11 +127,15 @@ public record ReplayWorldSnapshot(ResourceKey<Level> dimension, List<Chunk> chun
 
     /** The caller must pause and finish any replay seek before capturing. */
     public static ReplayWorldSnapshot capture(Minecraft minecraft, @Nullable UUID sourcePlayer) {
-        return capture(minecraft, sourcePlayer, null, 0, 0);
+        return capture(minecraft, sourcePlayer, null, 0, 0, false);
     }
 
-    /** With {@code start} the new character stands there instead of at the camera. */
-    public static ReplayWorldSnapshot capture(Minecraft minecraft, @Nullable UUID sourcePlayer, @Nullable Vec3 start, float startYaw, float startPitch) {
+    /**
+     * With {@code start} the new character stands there instead of at the camera. With {@code moreTerrain} it also has
+     * the terrain the recording only has at other times, for {@link TakeTerrain}.
+     */
+    public static ReplayWorldSnapshot capture(Minecraft minecraft, @Nullable UUID sourcePlayer, @Nullable Vec3 start, float startYaw, float startPitch,
+                                              boolean moreTerrain) {
         ReplayServer server = Flashback.getReplayServer();
         if (minecraft.level == null || server == null) {
             throw new IllegalStateException("A replay must be open to export its world");
@@ -141,12 +149,12 @@ public record ReplayWorldSnapshot(ResourceKey<Level> dimension, List<Chunk> chun
         float yRot = start != null ? startYaw : camera.getYRot();
         float xRot = start != null ? startPitch : camera.getXRot();
         // Never read server entities or mutable chunk palettes from the client thread.
-        return server.isSameThread() ? capture(server, dimension, position, yRot, xRot, sourcePlayer)
-            : server.submit(() -> capture(server, dimension, position, yRot, xRot, sourcePlayer)).join();
+        return server.isSameThread() ? capture(server, dimension, position, yRot, xRot, sourcePlayer, moreTerrain)
+            : server.submit(() -> capture(server, dimension, position, yRot, xRot, sourcePlayer, moreTerrain)).join();
     }
 
     private static ReplayWorldSnapshot capture(ReplayServer server, ResourceKey<Level> dimension, Vec3 position,
-                                                float yRot, float xRot, @Nullable UUID sourcePlayer) {
+                                                float yRot, float xRot, @Nullable UUID sourcePlayer, boolean moreTerrain) {
         ServerLevel level = server.getLevel(dimension);
         if (level == null) {
             throw new IllegalStateException("The replay dimension is no longer loaded");
@@ -174,6 +182,9 @@ public record ReplayWorldSnapshot(ResourceKey<Level> dimension, List<Chunk> chun
                 if (chunk == null) {
                     continue;
                 }
+                // Loaded only by looking at it, the recording didn't have anything there yet
+                if (moreTerrain && !(x == center.x() && z == center.z())
+                    && !((com.moulberry.flashback.ext.ServerLevelExt) level).flashback$shouldSendChunk(ChunkPos.pack(x, z))) continue;
                 LevelChunkSection[] sourceSections = chunk.getSections();
                 LevelChunkSection[] sections = new LevelChunkSection[sourceSections.length];
                 for (int i = 0; i < sourceSections.length; i++) {
@@ -209,7 +220,24 @@ public record ReplayWorldSnapshot(ResourceKey<Level> dimension, List<Chunk> chun
             }
         }
         return new ReplayWorldSnapshot(exportDimension, List.copyOf(chunks), List.copyOf(entities), position, yRot, xRot,
-            level.getOverworldClockTime(), level.isRaining(), level.isThundering(), playerState);
+            level.getOverworldClockTime(), level.isRaining(), level.isThundering(), playerState,
+            moreTerrain ? moreTerrain(server, level, center, capturedChunks) : null);
+    }
+
+    private static @Nullable TakeTerrain.Source moreTerrain(ReplayServer server, ServerLevel level, ChunkPos center, Set<Long> captured) {
+        try {
+            long started = System.nanoTime();
+            Runtime runtime = Runtime.getRuntime();
+            long free = runtime.maxMemory() - runtime.totalMemory() + runtime.freeMemory();
+            int limit = (int) Math.clamp(free / 4 / BYTES_PER_CHUNK, 0, MORE_CHUNKS);
+            var chunks = server.recordedChunks(level.dimension(), server.getReplayTick(), center, captured::contains, limit);
+            Flashback.LOGGER.info("The recording has {} more chunks for the take ({} ms)", chunks.size(), (System.nanoTime() - started) / 1_000_000);
+            return new TakeTerrain.Source(chunks, net.minecraft.world.level.chunk.PalettedContainerFactory.create(server.registryAccess()),
+                level.getMinSectionY(), level.getSectionsCount());
+        } catch (RuntimeException exception) {
+            Flashback.LOGGER.warn("Unable to collect more terrain for the take", exception);
+            return null;
+        }
     }
 
     /**

@@ -94,6 +94,11 @@ public final class OverdubPlayback {
     private final Map<BlockKey, BlockState> lastOriginalStates = new HashMap<>();
     private int lastSyncedTick = Integer.MIN_VALUE;
     private final Map<Entity, EntitySnapshot> originalEntities = new IdentityHashMap<>();
+    // Chunks around the character of a take
+    private static final int TERRAIN_RADIUS = 10;
+    private static final int TERRAIN_PER_TICK = 8;
+    // Hidden by a take until this tick
+    private final Set<UUID> shownAgain = new HashSet<>();
     private final Map<Integer, AnimationUpdate> pendingAnimations = new LinkedHashMap<>();
     private final Map<Integer, AnimationUpdate> activeAnimations = new LinkedHashMap<>();
     // Characters of the replay a take hit: what this tick does to them, and how they were before it
@@ -318,6 +323,7 @@ public final class OverdubPlayback {
         for (Map.Entry<UUID, LoadedTake> entry : this.loadedTakes.entrySet()) {
             if (!active.contains(entry.getKey())) entry.getValue().removeEntities();
         }
+        for (UUID uuid : this.hiddenEntities) if (!hidden.contains(uuid)) this.shownAgain.add(uuid);
         this.hiddenEntities = Set.copyOf(hidden);
         settleQuietBlocks();
         syncBlocks(timelineTick);
@@ -415,8 +421,10 @@ public final class OverdubPlayback {
         if (loaded != null || this.failedTakes.contains(id)) return loaded;
         try {
             OverdubTake take = OverdubStore.load(this.server.getMetadata().replayIdentifier, id);
+            long started = System.nanoTime();
             loaded = new LoadedTake(take);
             this.loadedTakes.put(id, loaded);
+            Flashback.LOGGER.info("Read overdub {} ({} ticks) in {} ms", id, take.durationTicks(), (System.nanoTime() - started) / 1_000_000);
             return loaded;
         } catch (IOException | RuntimeException exception) {
             this.failedTakes.add(id);
@@ -431,13 +439,11 @@ public final class OverdubPlayback {
             loaded.appliedBlocksTick = -1;
         }
         boolean oneTickOn = tick == loaded.appliedBlocksTick + 1;
-        for (OverdubTake.Frame frame : loaded.take.frames()) {
-            if (frame.tick() <= loaded.appliedBlocksTick) continue;
-            if (frame.tick() > tick) break;
-            for (OverdubTake.BlockChange block : frame.blocks()) {
+        if (tick > loaded.appliedBlocksTick) for (var changes : loaded.changedBlocks.subMap(loaded.appliedBlocksTick, false, tick, true).entrySet()) {
+            for (OverdubTake.BlockChange block : changes.getValue()) {
                 // Parsed once here, the block is set again on every tick while the take plays
                 BlockState state = NbtUtils.readBlockState(this.server.registryAccess().lookupOrThrow(Registries.BLOCK), block.state());
-                if (oneTickOn && loaded.events.broke(frame.tick(), block.position())) playBreak(block, state);
+                if (oneTickOn && loaded.events.broke(changes.getKey(), block.position())) playBreak(block, state);
                 loaded.blocks.put(new BlockKey(block.dimension(), block.position()), new AppliedBlock(state, block.blockEntity()));
             }
         }
@@ -665,6 +671,9 @@ public final class OverdubPlayback {
             loaded.actorSpawnedAt = this.server.getTickCount();
             loaded.lastActorTick = -1;
         }
+        // The take may go where the recording wasn't yet at this time
+        if (!ended) this.server.showRecordedTerrain(level, net.minecraft.world.level.ChunkPos.containing(BlockPos.containing(actor.x(), actor.y(), actor.z())),
+            TERRAIN_RADIUS, Flashback.EXPORT_JOB != null ? Integer.MAX_VALUE : TERRAIN_PER_TICK);
         OverdubActor player = loaded.actor;
         // The screen held open in the last frame doesn't stay open after the take
         loaded.gui = ended ? null : actor.data().getCompound(OverdubRecorder.GUI_KEY).orElse(null);
@@ -882,6 +891,13 @@ public final class OverdubPlayback {
             }
         }
         this.pendingReactions.clear();
+        // Someone a take killed lies there as the viewers saw them last, until they are told they live
+        for (ServerLevel level : this.server.getAllLevels()) {
+            for (UUID uuid : this.shownAgain) {
+                if (level.getEntity(uuid) instanceof LivingEntity living && !this.pendingAnimations.containsKey(living.getId())) queueAnimation(living, true);
+            }
+        }
+        this.shownAgain.clear();
         syncPoppedTotems(totems);
     }
 
@@ -1198,7 +1214,9 @@ public final class OverdubPlayback {
         final Map<UUID, Entity> entities = new HashMap<>();
         final Map<UUID, Integer> knownEntityFirstTick = new HashMap<>();
         final Map<UUID, Fate> fates = new HashMap<>();
-        final OverdubActorEvents events;
+        final OverdubActorEvents events = new OverdubActorEvents();
+        // Of every frame that changed any
+        final java.util.TreeMap<Integer, List<OverdubTake.BlockChange>> changedBlocks = new java.util.TreeMap<>();
         @Nullable OverdubActorEvents.Crack shownCrack;
         boolean actorDeadAtEnd;
         OverdubActor actor;
@@ -1246,17 +1264,19 @@ public final class OverdubPlayback {
         LoadedTake(OverdubTake take, UUID actorIdentity) {
             this.take = take;
             this.actorIdentity = actorIdentity;
-            this.events = OverdubActorEvents.of(take.frames());
-            for (OverdubTake.Frame frame : take.frames()) for (OverdubTake.EntityFrame entity : frame.entities()) this.knownEntityFirstTick.putIfAbsent(entity.uuid(), frame.tick());
-            CompoundTag previous = null;
-            for (OverdubTake.Frame frame : take.frames()) {
+            OverdubTake.Frame[] before = new OverdubTake.Frame[1];
+            OverdubFrames.scan(take.frames(), frame -> {
+                this.events.read(take.frames(), frame, before[0]);
+                before[0] = frame;
+                if (!frame.blocks().isEmpty()) this.changedBlocks.put(frame.tick(), frame.blocks());
                 for (OverdubTake.EntityFrame entity : frame.entities()) {
+                    this.knownEntityFirstTick.putIfAbsent(entity.uuid(), frame.tick());
                     Fate fate = this.fates.computeIfAbsent(entity.uuid(), ignored -> new Fate(frame.tick() == 0, entity.data()));
                     // Unchanged entities share one tag between frames
                     if (entity.data() != fate.last) fate.see(entity.data());
                 }
-            }
-            OverdubTake.Frame last = take.frames().getLast();
+            });
+            OverdubTake.Frame last = before[0];
             Set<UUID> atEnd = new HashSet<>();
             for (OverdubTake.EntityFrame entity : last.entities()) atEnd.add(entity.uuid());
             for (Map.Entry<UUID, Fate> entry : this.fates.entrySet()) {
@@ -1294,14 +1314,9 @@ public final class OverdubPlayback {
         }
 
         @Nullable OverdubTake.Frame frameAt(int tick) {
+            // Frames are consecutive from zero
             List<OverdubTake.Frame> frames = this.take.frames();
-            int low = 0, high = frames.size() - 1;
-            while (low <= high) {
-                int middle = (low + high) >>> 1;
-                if (frames.get(middle).tick() <= tick) low = middle + 1;
-                else high = middle - 1;
-            }
-            return high < 0 ? null : frames.get(high);
+            return tick < 0 || frames.isEmpty() ? null : frames.get(Math.min(tick, frames.size() - 1));
         }
 
         void removeActor() {

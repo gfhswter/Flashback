@@ -37,21 +37,13 @@ final class OverdubActorEvents {
     private final Set<Break> breaks = new HashSet<>();
     private final TreeMap<Integer, Pop> pops = new TreeMap<>();
 
-    private OverdubActorEvents() {}
-
-    static OverdubActorEvents of(List<OverdubTake.Frame> frames) {
-        OverdubActorEvents events = new OverdubActorEvents();
-        for (int tick = 0; tick < frames.size(); tick++) {
-            OverdubTake.Frame frame = frames.get(tick);
-            if (frame.actor() == null) continue;
-            for (OverdubTake.BlockChange block : frame.blocks()) {
-                if (block.state().getStringOr("Name", "").endsWith("air")) events.readBreak(frames, tick, block.position());
-            }
-            if (tick > 0 && frames.get(tick - 1).actor() != null) {
-                events.readPop(tick, frames.get(tick - 1).actor().data(), frame.actor().data());
-            }
+    /** Reads the next frame; they come in order, and {@code frames} gives the ones before. */
+    void read(List<OverdubTake.Frame> frames, OverdubTake.Frame frame, @Nullable OverdubTake.Frame before) {
+        if (frame.actor() == null) return;
+        for (OverdubTake.BlockChange block : frame.blocks()) {
+            if (block.state().getStringOr("Name", "").endsWith("air")) readBreak(frames, frame, before, block.position());
         }
-        return events;
+        if (before != null && before.actor() != null) readPop(frame.tick(), before.actor().data(), frame.actor().data());
     }
 
     @Nullable Crack crackAt(int frame) {
@@ -73,9 +65,10 @@ final class OverdubActorEvents {
         return entry == null || frame - entry.getKey() >= within ? null : entry.getValue();
     }
 
-    private void readBreak(List<OverdubTake.Frame> frames, int tick, long position) {
-        OverdubTake.ActorFrame at = frames.get(tick).actor();
-        OverdubTake.ActorFrame before = tick > 0 ? frames.get(tick - 1).actor() : null;
+    private void readBreak(List<OverdubTake.Frame> frames, OverdubTake.Frame frame, @Nullable OverdubTake.Frame previous, long position) {
+        int tick = frame.tick();
+        OverdubTake.ActorFrame at = frame.actor();
+        OverdubTake.ActorFrame before = previous == null ? null : previous.actor();
         int last;
         if (at.swinging() && aimsAt(at, position)) last = tick;
         else if (before != null && before.swinging() && aimsAt(before, position)) last = tick - 1;
@@ -91,8 +84,8 @@ final class OverdubActorEvents {
         }
         int duration = tick - start;
         if (duration < 2) return;
-        for (int frame = start; frame < tick; frame++) {
-            this.cracks.put(frame, new Crack(position, Math.min(9, 10 * (frame - start) / duration)));
+        for (int cracked = start; cracked < tick; cracked++) {
+            this.cracks.put(cracked, new Crack(position, Math.min(9, 10 * (cracked - start) / duration)));
         }
     }
 

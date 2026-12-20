@@ -214,6 +214,11 @@ public final class OverdubSession {
                     String middle = timelineTime(now) + (speed < 100 ? "  \u00b7  " + speed + "%" : "");
                     graphics.centeredText(minecraft.font, Component.literal(middle), graphics.guiWidth() / 2, top + 10, 0xFFFFFFFF);
                 }
+                int edge = com.moulberry.flashback.worldexport.TakeTerrain.edgeBlocks();
+                if (edge >= 0) {
+                    Component warning = Component.translatable("flashback.overdub.edge_hud", edge);
+                    graphics.text(minecraft.font, warning, (graphics.guiWidth() - minecraft.font.width(warning)) / 2, graphics.guiHeight() / 2 + 24, 0xFFFFAA00, true);
+                }
                 if (!Flashback.rewindOverdubKeyBind.isUnbound()) {
                     graphics.text(minecraft.font, Component.translatable("flashback.overdub.rewind_hud",
                         Flashback.rewindOverdubKeyBind.getTranslatedKeyMessage(), rewindSeconds()), 8, 20, 0xFFB0B0B0, true);
@@ -497,7 +502,9 @@ public final class OverdubSession {
                     active.tick = replay.getReplayTick();
                     lap("settling the replay");
                     active.ghostPhase = 1;
-                    int wanted = active.maxTicks > 0 ? active.maxTicks : 20 * 60;
+                    // Without a length the take can go on until the replay ends
+                    int wanted = active.maxTicks > 0 ? active.maxTicks : OverdubTake.MAX_DURATION_TICKS;
+                    replay.submit(replay::findRecordedTerrain);
                     OverdubGhosts.startCapture(replay, active.tick, Math.max(1, Math.min(wanted, replay.getTotalReplayTicks() - active.tick)),
                         active.dimension, active.replacedPlayer);
                 } else if (replay.isReadyForOverdub() && replay.getTickCount() > active.preparationServerTick + 1
@@ -509,7 +516,7 @@ public final class OverdubSession {
                     deadline = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(5);
                     Vec3 startPlace = active.setup == null ? null : active.setup.start();
                     var snapshot = com.moulberry.flashback.worldexport.ReplayWorldSnapshot.capture(minecraft, active.replacedPlayer,
-                        startPlace, active.setup == null ? 0 : active.setup.yaw(), 0);
+                        startPlace, active.setup == null ? 0 : active.setup.yaw(), 0, true);
                     active.startState = snapshot.startState();
                     lap("world snapshot");
                     active.worldFolder = ReplayWorldExporter.exportAndOpen("Overdub - " + active.name + " - " + UUID.randomUUID().toString().substring(0, 8),
@@ -694,14 +701,13 @@ public final class OverdubSession {
         OverdubTake recorded = active.take;
         CompletableFuture.supplyAsync(() -> {
             try {
-                // A take too large for the file keeps the beginning that fits instead of failing for good
-                OverdubTake saved = OverdubStore.saveFitting(recorded);
+                OverdubStore.save(recorded);
                 if (active.recordingFolder != null && Files.exists(active.recordingFolder)) {
                     Path archive = OverdubStore.directory(active.replayId).resolve(recorded.id() + ".zip");
                     ReplayExporter.export(active.recordingFolder, archive, active.name);
                     if (!Files.isRegularFile(archive)) throw new IllegalStateException("Could not save the backup replay");
                 }
-                return saved;
+                return recorded;
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
@@ -710,9 +716,6 @@ public final class OverdubSession {
             if (error != null) {
                 fail(error);
                 return;
-            }
-            if (savedTake.durationTicks() < recorded.durationTicks()) {
-                lastNotice = net.minecraft.client.resources.language.I18n.get("flashback.overdub.saved_shortened", savedTake.durationTicks() / 20, recorded.durationTicks() / 20);
             }
             active.take = savedTake;
             try {
@@ -760,6 +763,7 @@ public final class OverdubSession {
         if (active == null || stage != Stage.SAVE_FAILED) return;
         Flashback.LOGGER.warn("Discarding the unsaved overdub take {}; backup recording kept in {}",
             active.take == null ? "?" : active.take.id(), active.recordingFolder);
+        if (active.take != null) OverdubStore.discard(active.take);
         active.take = null;
         active.recordingFolder = null;
         lastError = "";

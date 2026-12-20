@@ -103,6 +103,19 @@ public class ReplayReader {
         replayServer.isProcessingSnapshot = false;
     }
 
+    /** Every action of the snapshot and then of the recording, in order, without playing them or moving this reader. */
+    public void forEachAction(java.util.function.BiConsumer<Identifier, ByteBuf> consumer) {
+        FriendlyByteBuf all = new FriendlyByteBuf(this.friendlyByteBuf.duplicate());
+        all.readerIndex(this.replaySnapshotOffset);
+        while (all.isReadable()) {
+            int id = all.readVarInt();
+            ByteBuf data = all.readSlice(all.readInt());
+            Action action = this.actions.get(id);
+            if (action != null) consumer.accept(action.name(), data);
+            else if (!this.ignoredActions.containsKey(id)) throw new RuntimeException("Unknown action id: " + id);
+        }
+    }
+
     public boolean handleNextAction(ReplayServer replayServer) {
         if (this.friendlyByteBuf.readerIndex() >= this.friendlyByteBuf.writerIndex()) {
             return false;

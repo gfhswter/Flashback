@@ -79,7 +79,9 @@ public final class OverdubGhosts {
     /** How long one server tick may spend on further sampling steps. */
     public static final long SAMPLE_BUDGET_NANOS = 35_000_000L;
     private static final int STALL_LIMIT = 100;
-    public static final int MAX_TICKS = 20 * 180;
+    // A longer range is sampled as far as it goes in this time, but at least this many ticks
+    private static final long SAMPLE_LIMIT_NANOS = 10_000_000_000L;
+    private static final int SURE_TICKS = 20 * 180;
     private static final EquipmentSlot[] SLOTS = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND, EquipmentSlot.HEAD,
         EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
     private static final Set<Pose> POSES = Set.of(Pose.STANDING, Pose.CROUCHING, Pose.SWIMMING, Pose.FALL_FLYING, Pose.SLEEPING);
@@ -121,6 +123,7 @@ public final class OverdubGhosts {
         final Set<UUID> pendingHurts = new HashSet<>();
         int next;
         int stalled;
+        final long startedAt = System.nanoTime();
         boolean people = true;
         Capture(ReplayServer server, int startTick, int ticks, String dimension, @Nullable UUID skip) {
             this.server = server;
@@ -219,7 +222,7 @@ public final class OverdubGhosts {
     /** @param people false: only what scenes change in the world is sampled, nobody gets a stand-in */
     public static void startCapture(ReplayServer server, int startTick, int ticks, String dimension, @Nullable UUID skip, boolean people) {
         recording = null;
-        Capture started = new Capture(server, startTick, Math.clamp(ticks, 1, MAX_TICKS), dimension, skip);
+        Capture started = new Capture(server, startTick, Math.clamp(ticks, 1, OverdubTake.MAX_DURATION_TICKS), dimension, skip);
         started.people = people;
         capture = started;
     }
@@ -392,7 +395,8 @@ public final class OverdubGhosts {
                 current.pendingSwings.clear();
                 current.pendingHurts.clear();
             }
-            if (current.next > end) finish(current, server);
+            if (current.next > end || current.next - current.startTick >= SURE_TICKS
+                && System.nanoTime() - current.startedAt > SAMPLE_LIMIT_NANOS) finish(current, server);
         } catch (RuntimeException exception) {
             Flashback.LOGGER.error("Unable to sample the replay for an overdub", exception);
             finish(current, server);
@@ -401,7 +405,9 @@ public final class OverdubGhosts {
 
     private static void finish(Capture current, ReplayServer server) {
         if (capture != current) return;
-        recording = new Recording(current.dimension, current.ticks, List.copyOf(current.paths.values()));
+        int sampled = Math.clamp(current.next - current.startTick, 1, current.ticks);
+        Flashback.LOGGER.info("Sampled the others for {} of {} ticks", sampled, current.ticks);
+        recording = new Recording(current.dimension, sampled, List.copyOf(current.paths.values()));
         capture = null;
         server.replayPaused = true;
         server.jumpToTick = current.startTick;
@@ -439,8 +445,10 @@ public final class OverdubGhosts {
             // A hurt flash belongs to the tick it happened on, not to the ticks the replay skipped before it
             int flags = GhostAnimation.flags(last && (current.pendingHurts.contains(uuid) || player.hurtTime == 10), player.isUsingItem(),
                 player.getUsedItemHand() == InteractionHand.OFF_HAND, player.isDeadOrDying() || player.deathTime > 0, player.isInvisible(), player.isOnFire());
-            path.samples[index] = new Sample(player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot(),
+            Sample sample = new Sample(player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot(),
                 player.getYHeadRot(), pose, swing == null ? 0 : (byte) (swing ? 2 : 1), path.equipment.size() - 1, flags, player.onGround());
+            // Somebody who stands still for long takes no more memory
+            path.samples[index] = index > 0 && sample.equals(path.samples[index - 1]) ? path.samples[index - 1] : sample;
         }
     }
 

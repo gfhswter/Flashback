@@ -67,6 +67,7 @@ public class ReplayWorldExporter {
     private static volatile @Nullable MinecraftServer targetServer;
 
     public static void register() {
+        TakeTerrain.register();
         ServerLifecycleEvents.SERVER_STARTED.register(ReplayWorldExporter::onServerStarted);
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             Pending pending = pendingJoin;
@@ -198,6 +199,7 @@ public class ReplayWorldExporter {
             inject(level, snapshot, pending.freezeSimulation);
             Flashback.LOGGER.info("Injected {} chunks and {} entities in {}ms", snapshot.chunks().size(),
                 snapshot.entities().size(), (System.nanoTime() - start) / 1_000_000);
+            TakeTerrain.start(server, snapshot);
             runCommand(server, "time set " + clockTime(snapshot.dayTime()));
             runCommand(server, "weather " + (snapshot.thundering() ? "thunder" : snapshot.raining() ? "rain" : "clear"));
             // The command only starts a slow fade; the first frame has the weather of the replay
@@ -342,19 +344,28 @@ public class ReplayWorldExporter {
         players.broadcastAll(new ClientboundGameEventPacket(ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, thunder), level.dimension());
     }
 
-    /** @param keepMobs a take's world: mobs of the replay don't despawn, the take would count them as killed */
-    static void inject(ServerLevel level, ReplayWorldSnapshot snapshot, boolean keepMobs) {
+    /** Puts copied chunks into a world, replacing what is there. */
+    interface Injector {
+        void put(ReplayWorldSnapshot.Chunk chunk);
+    }
+
+    static Injector injector(ServerLevel level) {
         HolderLookup.RegistryLookup<Biome> biomes = level.registryAccess().lookupOrThrow(Registries.BIOME);
         Holder<Biome> fallbackBiome = biomes.getOrThrow(Biomes.PLAINS);
         Map<Holder<Biome>, Holder<Biome>> biomeMapping = new HashMap<>();
-
         ThreadedLevelLightEngine lightEngine = level.getChunkSource().getLightEngine();
+        return chunk -> injectChunk(level, chunk, biomes, fallbackBiome, biomeMapping, lightEngine);
+    }
+
+    /** @param keepMobs a take's world: mobs of the replay don't despawn, the take would count them as killed */
+    static void inject(ServerLevel level, ReplayWorldSnapshot snapshot, boolean keepMobs) {
+        Injector injector = injector(level);
 
         // One broken chunk or entity must not stop the rest of the world from being exported
         int failedChunks = 0;
         for (ReplayWorldSnapshot.Chunk captured : snapshot.chunks()) {
             try {
-                injectChunk(level, captured, biomes, fallbackBiome, biomeMapping, lightEngine);
+                injector.put(captured);
             } catch (RuntimeException e) {
                 if (failedChunks++ == 0) {
                     Flashback.LOGGER.error("Unable to export chunk {} {}", captured.x(), captured.z(), e);
@@ -448,7 +459,12 @@ public class ReplayWorldExporter {
 
         Heightmap.primeHeightmaps(chunk, ChunkStatus.FULL.heightmapsAfter());
         chunk.initializeLightSources();
-        lightEngine.lightChunk(chunk, false);
+        lightEngine.lightChunk(chunk, false).thenRunAsync(() -> {
+            // Only when somebody already sees the place empty
+            for (ServerPlayer player : level.players()) {
+                if (player.getChunkTrackingView().contains(chunk.getPos())) player.connection.chunkSender.markChunkPendingToSend(chunk);
+            }
+        }, level.getServer());
         chunk.markUnsaved();
     }
 

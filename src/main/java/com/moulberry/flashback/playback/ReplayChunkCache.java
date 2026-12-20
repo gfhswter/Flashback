@@ -72,6 +72,27 @@ public class ReplayChunkCache {
         return indexInCache < packets.size() ? packets.get(indexInCache) : null;
     }
 
+    /** Any thread: where every chunk of one cache file is, without decoding them. Empty when there is no such file. */
+    it.unimi.dsi.fastutil.longs.LongArrayList readPositions(int cacheIndex) {
+        var positions = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        Path path = this.playbackFileSystem.getPath("/level_chunk_caches/" + cacheIndex);
+        if (!Files.exists(path)) return positions;
+        try {
+            var bytes = new net.minecraft.network.FriendlyByteBuf(Unpooled.wrappedBuffer(Files.readAllBytes(path)));
+            while (bytes.readableBytes() >= 4) {
+                int size = bytes.readInt();
+                if (size > bytes.readableBytes()) break;
+                var packet = new net.minecraft.network.FriendlyByteBuf(bytes.readSlice(size));
+                // The packet's id, then the chunk's place
+                packet.readVarInt();
+                positions.add(net.minecraft.world.level.ChunkPos.pack(packet.readInt(), packet.readInt()));
+            }
+        } catch (IOException | RuntimeException exception) {
+            Flashback.LOGGER.warn("Unable to read the places in {}", path, exception);
+        }
+        return positions;
+    }
+
     private static List<ClientboundLevelChunkWithLightPacket> loadLevelChunkCache(Path levelChunkCachePath, RegistryAccess registryAccess, StreamCodec<ByteBuf, Packet<? super ClientGamePacketListener>> gamePacketCodec) throws IOException {
         List<ClientboundLevelChunkWithLightPacket> packets = new ArrayList<>();
 

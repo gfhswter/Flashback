@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Set;
 
 /**
@@ -32,12 +33,12 @@ public final class OverdubRewind {
 
     /**
      * Blocks to put back when frames after {@code kept} are dropped. {@code pending} are positions changed since
-     * the last frame (not in any frame yet).
+     * the last frame (not in any frame yet), {@code changes} the changed blocks of each frame that has any.
      */
-    public static Collection<Restore> blocks(List<OverdubTake.Frame> frames, int kept, Set<Position> pending) {
+    public static Collection<Restore> blocks(NavigableMap<Integer, List<OverdubTake.BlockChange>> changes, int kept, Set<Position> pending) {
         Map<Position, Restore> result = new LinkedHashMap<>();
-        for (int i = kept + 1; i < frames.size(); i++) {
-            for (OverdubTake.BlockChange change : frames.get(i).blocks()) {
+        for (List<OverdubTake.BlockChange> frame : changes.tailMap(kept, false).values()) {
+            for (OverdubTake.BlockChange change : frame) {
                 result.putIfAbsent(new Position(change.dimension(), change.position()), null);
             }
         }
@@ -45,8 +46,8 @@ public final class OverdubRewind {
         if (result.isEmpty()) return List.of();
         // What each of those positions looked like in the kept frame: its latest change up to that frame
         Map<Position, OverdubTake.BlockChange> atKept = new java.util.HashMap<>();
-        for (int i = 0; i <= kept && i < frames.size(); i++) {
-            for (OverdubTake.BlockChange change : frames.get(i).blocks()) {
+        for (List<OverdubTake.BlockChange> frame : changes.headMap(kept, true).values()) {
+            for (OverdubTake.BlockChange change : frame) {
                 Position position = new Position(change.dimension(), change.position());
                 if (result.containsKey(position)) atKept.put(position, change);
             }

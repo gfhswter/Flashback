@@ -12,89 +12,61 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.resources.Identifier;
 
 import java.io.IOException;
-import java.nio.channels.FileChannel;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-/** Versioned, compressed sidecars kept outside replay archives and committed with an atomic rename. */
+/**
+ * Versioned, compressed sidecars kept outside replay archives and committed with an atomic rename. A take of any length
+ * is written while it is recorded and read in parts while it plays ({@link OverdubFrames}).
+ */
 public final class OverdubStore {
-    // 2: entity and actor data is saved against the frame before: "same" when nothing changed, else only the changed
-    // entries ("delta"); a moving mob changes its position every tick but rarely the rest of its data
-    private static final int VERSION = 2;
+    // Takes of older versions are one compressed tag: 1, and 2 with entity and actor data saved against the frame before.
+    // 3 is a file of pages (OverdubFrames), each with its data saved like that
+    private static final int VERSION = 3;
     private static final long MAX_COMPRESSED_BYTES = 128L * 1024 * 1024;
-    static final long MAX_UNCOMPRESSED_BYTES = 512L * 1024 * 1024;
-    // What a save may use of the read limit, the rest is a margin for how reading counts bytes
-    static final long SIZE_BUDGET = MAX_UNCOMPRESSED_BYTES / 10 * 9;
-    private static final int MAX_ENTITIES_PER_FRAME = 4096;
-    private static final int MAX_BLOCKS_PER_FRAME = 262144;
+    private static final long MAX_UNCOMPRESSED_BYTES = 512L * 1024 * 1024;
+    private static final int MAX_ENTITIES_PER_FRAME = 16384;
+    private static final int MAX_BLOCKS_PER_FRAME = 2_000_000;
+    private static final String SUFFIX = ".nbt.gz";
+    // A take being recorded, next to where it is saved when it is done
+    private static final String PART_SUFFIX = ".part";
+    // Another game could still be recording into it
+    private static final long LEFTOVER_AGE_MILLIS = 30_000;
 
     private OverdubStore() {}
 
-    /** The take does not fit the sidecar limits; its first {@code fittingFrames} frames do. */
-    public static final class TooLargeException extends IOException {
-        public final int fittingFrames;
-
-        TooLargeException(String message, int fittingFrames) {
-            super(message);
-            this.fittingFrames = fittingFrames;
-        }
-    }
-
     public static Path path(UUID replayUuid, UUID id) {
-        return directory(replayUuid).resolve(id.toString() + ".nbt.gz");
+        return directory(replayUuid).resolve(id + SUFFIX);
     }
 
-    /**
-     * Saves the take, or if it is too large the longest beginning of it that fits (a take that can't be saved
-     * would otherwise be lost). Returns the take that was saved.
-     */
-    public static OverdubTake saveFitting(OverdubTake take) throws IOException {
-        for (int attempt = 0; ; attempt++) {
-            try {
-                save(take);
-                return take;
-            } catch (TooLargeException tooLarge) {
-                int fitting = Math.min(tooLarge.fittingFrames, take.durationTicks() - 1);
-                if (attempt >= 4 || fitting < 1) throw tooLarge;
-                Flashback.LOGGER.warn("Overdub take {} is too large, saving its first {} of {} ticks", take.id(), fitting, take.durationTicks());
-                take = truncate(take, fitting);
-            }
-        }
+    /** Where a take is while it is recorded. The folder is made if it isn't there. */
+    private static Path partPath(UUID replayUuid, UUID id) throws IOException {
+        Path directory = directory(replayUuid);
+        Files.createDirectories(directory.getParent());
+        rejectSymbolicLink(directory.getParent());
+        Files.createDirectories(directory);
+        rejectSymbolicLink(directory);
+        Path part = directory.resolve(id + PART_SUFFIX);
+        rejectSymbolicLink(part);
+        return part;
     }
 
-    static OverdubTake truncate(OverdubTake take, int frames) {
-        return new OverdubTake(take.replayUuid(), take.id(), take.actorUuid(), take.name(), take.startTick(),
-            take.createdAtMillis(), take.dimension(), take.profile(), take.replacedPlayer(), take.frames().subList(0, frames));
+    /** The frames of a take that begins now; {@link #save} of the take with them makes it a saved one. */
+    static OverdubFrames record(UUID replayUuid, UUID id, GameProfile profile, String name, int startTick, long createdAtMillis,
+                                String dimension, @org.jetbrains.annotations.Nullable UUID replacedPlayer) throws IOException {
+        return OverdubFrames.create(partPath(replayUuid, id), header(replayUuid, id, profile, name, startTick, createdAtMillis, dimension, replacedPlayer));
     }
 
-    /** Throws {@link TooLargeException} when the encoded take would be over the read limit. */
-    static void checkSize(CompoundTag root) throws TooLargeException {
-        checkSize(root, SIZE_BUDGET);
-    }
-
-    static void checkSize(CompoundTag root, long budget) throws TooLargeException {
-        long total = root.sizeInBytes();
-        if (total <= budget) return;
-        ListTag frames = root.getListOrEmpty("frames");
-        long used = total;
-        // A list counts 4 bytes per element besides the element itself
-        for (Tag frame : frames) used -= frame.sizeInBytes() + 4;
-        int fitting = 0;
-        for (Tag frame : frames) {
-            used += frame.sizeInBytes() + 4;
-            if (used > budget) break;
-            fitting++;
-        }
-        throw new TooLargeException("Overdub exceeds the maximum sidecar size", fitting);
+    /** Throws away a take that was recorded but won't be saved. */
+    static void discard(OverdubTake take) {
+        if (take.frames() instanceof OverdubFrames frames) frames.discard();
     }
 
     // DevBridge only: how many of the next saves fail on purpose, so tests can reach the failed-save state
@@ -108,36 +80,20 @@ public final class OverdubStore {
         if (devFailingSaves.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
             throw new IOException("Simulated save failure (DevBridge)");
         }
-        Path directory = directory(take.replayUuid());
-        Path root = directory.getParent();
-        Files.createDirectories(root);
-        rejectSymbolicLink(root);
-        Files.createDirectories(directory);
-        rejectSymbolicLink(directory);
         Path destination = path(take.replayUuid(), take.id());
         rejectSymbolicLink(destination);
-        Path temporary = Files.createTempFile(directory, take.id().toString() + "-", ".tmp");
+        if (take.frames() instanceof OverdubFrames recorded) {
+            // Most of it is in the file already, written while it was recorded
+            recorded.finish(destination);
+            return;
+        }
+        OverdubFrames frames = OverdubFrames.create(partPath(take.replayUuid(), take.id()), header(take.replayUuid(), take.id(),
+            take.profile(), take.name(), take.startTick(), take.createdAtMillis(), take.dimension(), take.replacedPlayer()));
         try {
-            CompoundTag encoded = encode(take);
-            checkSize(encoded);
-            NbtIo.writeCompressed(encoded, temporary);
-            long compressed = Files.size(temporary);
-            if (compressed > MAX_COMPRESSED_BYTES) {
-                throw new TooLargeException("Overdub exceeds the maximum sidecar size",
-                    (int) (take.durationTicks() * (MAX_COMPRESSED_BYTES * 0.9 / compressed)));
-            }
-            // A successful save must be readable under the same expansion and frame limits.
-            decode(NbtIo.readCompressed(temporary, NbtAccounter.create(MAX_UNCOMPRESSED_BYTES)));
-            try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
-                channel.force(true);
-            }
-            try {
-                Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException exception) {
-                Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
-            }
+            take.frames().forEach(frames::append);
+            frames.finish(destination);
         } finally {
-            Files.deleteIfExists(temporary);
+            frames.discard();
         }
     }
 
@@ -145,11 +101,9 @@ public final class OverdubStore {
         Path file = path(replayUuid, id);
         rejectSymbolicLink(file.getParent().getParent());
         rejectSymbolicLink(file.getParent());
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_COMPRESSED_BYTES) {
-            throw new IOException("Missing or oversized overdub sidecar: " + id);
-        }
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing overdub sidecar: " + id);
         try {
-            OverdubTake take = decode(NbtIo.readCompressed(file, NbtAccounter.create(MAX_UNCOMPRESSED_BYTES)));
+            OverdubTake take = read(file);
             if (!take.replayUuid().equals(replayUuid) || !take.id().equals(id)) {
                 throw new IOException("Overdub sidecar identity does not match its location");
             }
@@ -159,28 +113,42 @@ public final class OverdubStore {
         }
     }
 
+    private static OverdubTake read(Path file) throws IOException {
+        if (OverdubFrames.isPaged(file)) {
+            OverdubFrames.Opened opened = OverdubFrames.open(file);
+            if (opened.header().getIntOr("version", -1) != VERSION) throw new IOException("Unsupported overdub sidecar version");
+            return decodeHeader(opened.header(), opened.frames());
+        }
+        if (Files.size(file) > MAX_COMPRESSED_BYTES) throw new IOException("Oversized overdub sidecar: " + file);
+        return decode(NbtIo.readCompressed(file, NbtAccounter.create(MAX_UNCOMPRESSED_BYTES)));
+    }
+
     /**
      * Copies a saved take into the project of a copied recording. A take names the recording it belongs to (and
      * {@link #load} refuses one that names another), so the copy names {@code replayUuid}. The rest is kept as it is.
      */
     public static void copyForReplay(Path from, Path to, UUID replayUuid) throws IOException {
         rejectSymbolicLink(from);
-        if (!Files.isRegularFile(from, LinkOption.NOFOLLOW_LINKS) || Files.size(from) > MAX_COMPRESSED_BYTES) {
-            throw new IOException("Missing or oversized overdub sidecar: " + from);
-        }
-        CompoundTag root;
+        if (!Files.isRegularFile(from, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing overdub sidecar: " + from);
+        boolean paged = OverdubFrames.isPaged(from);
+        if (!paged && Files.size(from) > MAX_COMPRESSED_BYTES) throw new IOException("Oversized overdub sidecar: " + from);
+        CompoundTag root = null;
         try {
-            root = NbtIo.readCompressed(from, NbtAccounter.create(MAX_UNCOMPRESSED_BYTES));
+            if (!paged) root = NbtIo.readCompressed(from, NbtAccounter.create(MAX_UNCOMPRESSED_BYTES));
         } catch (RuntimeException exception) {
             throw new IOException("Invalid overdub sidecar: " + from, exception);
         }
-        root.putString("replay", replayUuid.toString());
         Path directory = to.getParent();
         Files.createDirectories(directory);
         rejectSymbolicLink(directory);
         Path temporary = Files.createTempFile(directory, "copy-", ".tmp");
         try {
-            NbtIo.writeCompressed(root, temporary);
+            if (paged) {
+                OverdubFrames.copy(from, temporary, header -> header.putString("replay", replayUuid.toString()));
+            } else {
+                root.putString("replay", replayUuid.toString());
+                NbtIo.writeCompressed(root, temporary);
+            }
             Files.move(temporary, to, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(temporary);
@@ -201,12 +169,13 @@ public final class OverdubStore {
             return List.of();
         }
         rejectSymbolicLink(directory);
+        recoverUnfinished(directory);
         List<OverdubTake> takes = new ArrayList<>();
         try (var files = Files.list(directory)) {
-            for (Path file : files.filter(path -> path.getFileName().toString().endsWith(".nbt.gz")).toList()) {
+            for (Path file : files.filter(path -> path.getFileName().toString().endsWith(SUFFIX)).toList()) {
                 String name = file.getFileName().toString();
                 try {
-                    UUID id = UUID.fromString(name.substring(0, name.length() - 7));
+                    UUID id = UUID.fromString(name.substring(0, name.length() - SUFFIX.length()));
                     if (skip.contains(id)) {
                         continue;
                     }
@@ -220,6 +189,37 @@ public final class OverdubStore {
         return takes.stream().map(OverdubTake.Reference::new).toList();
     }
 
+    private static final Set<UUID> UNFINISHED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** True for a take that this game found half recorded, after a crash. */
+    public static boolean wasUnfinished(UUID id) {
+        return UNFINISHED.contains(id);
+    }
+
+    /** Takes that were being recorded when the game crashed or was closed become saved ones. */
+    private static void recoverUnfinished(Path directory) throws IOException {
+        List<Path> parts;
+        try (var files = Files.list(directory)) {
+            parts = files.filter(path -> path.getFileName().toString().endsWith(PART_SUFFIX)).toList();
+        }
+        for (Path part : parts) {
+            try {
+                if (OverdubFrames.isActive(part) || Files.isSymbolicLink(part)
+                    || System.currentTimeMillis() - Files.getLastModifiedTime(part).toMillis() < LEFTOVER_AGE_MILLIS) continue;
+                String name = part.getFileName().toString();
+                UUID id = UUID.fromString(name.substring(0, name.length() - PART_SUFFIX.length()));
+                if (OverdubFrames.recover(part, directory.resolve(id + SUFFIX))) {
+                    UNFINISHED.add(id);
+                    Flashback.LOGGER.info("Recovered the unfinished overdub take {}", id);
+                } else {
+                    Files.delete(part);
+                }
+            } catch (IOException | RuntimeException exception) {
+                Flashback.LOGGER.warn("Unable to recover the unfinished overdub take {}", part, exception);
+            }
+        }
+    }
+
     /** The takes of a recording or a project ({@code replayUuid} is the project's then), next to its replays and editor states. */
     static Path directory(UUID replayUuid) {
         return Flashback.getDataDirectory().resolve("overdubs").resolve(replayUuid.toString());
@@ -231,28 +231,32 @@ public final class OverdubStore {
         }
     }
 
-    static CompoundTag encode(OverdubTake take) {
+    private static CompoundTag header(UUID replayUuid, UUID id, @org.jetbrains.annotations.Nullable GameProfile profile, String name, int startTick,
+                                      long createdAtMillis, String dimension, @org.jetbrains.annotations.Nullable UUID replacedPlayer) {
         CompoundTag root = new CompoundTag();
         root.putInt("version", VERSION);
-        root.putString("replay", take.replayUuid().toString());
-        root.putString("id", take.id().toString());
-        if (take.hasActor()) {
-            root.putString("actor", take.actorUuid().toString());
-            root.putString("profileName", take.profile().name());
-            root.putString("properties", FlashbackGson.COMPRESSED.toJson(take.profile().properties(), PropertyMap.class));
+        root.putString("replay", replayUuid.toString());
+        root.putString("id", id.toString());
+        if (profile != null) {
+            root.putString("actor", profile.id().toString());
+            root.putString("profileName", profile.name());
+            root.putString("properties", FlashbackGson.COMPRESSED.toJson(profile.properties(), PropertyMap.class));
         }
-        root.putString("name", take.name());
-        root.putInt("start", take.startTick());
-        root.putLong("created", take.createdAtMillis());
-        root.putString("dimension", take.dimension());
-        if (take.replacedPlayer() != null) {
-            root.putString("replaced", take.replacedPlayer().toString());
-        }
+        root.putString("name", name);
+        root.putInt("start", startTick);
+        root.putLong("created", createdAtMillis);
+        root.putString("dimension", dimension);
+        if (replacedPlayer != null) root.putString("replaced", replacedPlayer.toString());
+        return root;
+    }
+
+    /** The first of these frames has all its data, the others what changed since the frame before. */
+    static ListTag encodeFrames(List<OverdubTake.Frame> source) {
         ListTag frames = new ListTag();
         // The recorder keeps one copy of data that did not change, the file does the same
         CompoundTag previousActorData = null;
         java.util.Map<UUID, CompoundTag> previousEntities = new java.util.HashMap<>();
-        for (OverdubTake.Frame frame : take.frames()) {
+        for (OverdubTake.Frame frame : source) {
             CompoundTag tag = new CompoundTag();
             tag.putInt("tick", frame.tick());
             if (frame.actor() != null) {
@@ -317,8 +321,7 @@ public final class OverdubStore {
             }
             frames.add(tag);
         }
-        root.put("frames", frames);
-        return root;
+        return frames;
     }
 
     private static boolean same(CompoundTag data, @org.jetbrains.annotations.Nullable CompoundTag previous) {
@@ -413,31 +416,24 @@ public final class OverdubStore {
 
     static OverdubTake decode(CompoundTag root) throws IOException {
         int version = root.getIntOr("version", -1);
-        if (version != 1 && version != VERSION) {
+        if (version != 1 && version != 2) {
             throw new IOException("Unsupported overdub sidecar version");
-        }
-        // Scene parts with only blocks or entities are saved without an actor
-        UUID actorUuid = root.contains("actor") ? uuid(root, "actor") : null;
-        GameProfile profile = null;
-        if (actorUuid != null) {
-            String properties = string(root, "properties");
-            if (properties.length() > 1024 * 1024) {
-                throw new IOException("Overdub profile properties are too large");
-            }
-            profile = new GameProfile(actorUuid, string(root, "profileName"),
-                FlashbackGson.COMPRESSED.fromJson(properties, PropertyMap.class));
         }
         ListTag frameTags = root.getList("frames").orElseThrow(() -> new IOException("Missing overdub frames"));
         if (frameTags.isEmpty() || frameTags.size() > OverdubTake.MAX_DURATION_TICKS) {
             throw new IOException("Invalid overdub duration");
         }
+        return decodeHeader(root, decodeFrames(frameTags, root.contains("actor")));
+    }
+
+    static List<OverdubTake.Frame> decodeFrames(ListTag frameTags, boolean hasActor) throws IOException {
         List<OverdubTake.Frame> frames = new ArrayList<>(frameTags.size());
         CompoundTag previousActorData = null;
         java.util.Map<UUID, CompoundTag> previousEntities = new java.util.HashMap<>();
         for (Tag frameValue : frameTags) {
             CompoundTag frame = compound(frameValue);
             OverdubTake.ActorFrame actorFrame = null;
-            if (actorUuid != null) {
+            if (hasActor) {
                 CompoundTag actorTag = requiredCompound(frame, "actor");
                 boolean sameData = actorTag.getBooleanOr("sameData", false);
                 if (sameData || actorTag.contains("dataDelta")) {
@@ -492,6 +488,21 @@ public final class OverdubStore {
                     reaction.getDoubleOr("py", 0), reaction.getDoubleOr("pz", 0), reaction.getIntOr("totem", 0)));
             }
             frames.add(new OverdubTake.Frame(frame.getIntOr("tick", -1), actorFrame, blocks, entities, reactions));
+        }
+        return frames;
+    }
+
+    private static OverdubTake decodeHeader(CompoundTag root, List<OverdubTake.Frame> frames) throws IOException {
+        // Scene parts with only blocks or entities are saved without an actor
+        UUID actorUuid = root.contains("actor") ? uuid(root, "actor") : null;
+        GameProfile profile = null;
+        if (actorUuid != null) {
+            String properties = string(root, "properties");
+            if (properties.length() > 1024 * 1024) {
+                throw new IOException("Overdub profile properties are too large");
+            }
+            profile = new GameProfile(actorUuid, string(root, "profileName"),
+                FlashbackGson.COMPRESSED.fromJson(properties, PropertyMap.class));
         }
         UUID replacedPlayer = root.getString("replaced").map(UUID::fromString).orElse(null);
         return new OverdubTake(uuid(root, "replay"), uuid(root, "id"), actorUuid, string(root, "name"),

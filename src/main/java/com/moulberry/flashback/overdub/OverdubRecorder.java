@@ -147,7 +147,7 @@ public final class OverdubRecorder {
         animation.writeToData(actorData);
         // The actor's identity is separate from the player's identity in the recording world.
         actorData.remove("UUID");
-        // About what this frame adds to the saved file, which stays readable only below a size limit
+        // About what this frame takes until it is written to the file
         long bytes = FRAME_BYTES;
         if (actorData.equals(current.previousActorData)) {
             actorData = current.previousActorData;
@@ -233,9 +233,13 @@ public final class OverdubRecorder {
         // The stand-ins of the replay's characters aren't entities of the take; what the player did to them is
         List<OverdubTake.Reaction> reactions = initialFrame ? List.of() : OverdubGhosts.reactions();
         bytes += reactions.size() * (REFERENCE_BYTES + REACTION_BYTES);
-        current.frames.add(new OverdubTake.Frame(current.frames.size(), actor, blocks, entities, reactions));
+        current.frames.append(new OverdubTake.Frame(current.frames.size(), actor, blocks, entities, reactions));
         current.frameBytes.add(bytes);
         current.estimatedBytes += bytes;
+        // What is in the file no longer takes memory
+        for (int written = current.frames.writtenFrames(); current.writtenFrames < written; current.writtenFrames++) {
+            current.estimatedBytes -= current.frameBytes.getLong(current.writtenFrames);
+        }
         current.tickCount = current.frames.size();
     }
 
@@ -358,20 +362,19 @@ public final class OverdubRecorder {
     private static final long REFERENCE_BYTES = 160;
     private static final long REACTION_BYTES = 400;
 
-    /** Estimated size of the saved take so far, in the bytes the size limit counts (0 when not recording). */
+    /** About how much of the take waits in memory to be written to its file (0 when not recording). */
     public static long estimatedBytes() {
         Session current = session;
         return current == null ? 0 : current.estimatedBytes;
     }
 
-    /** True once the take is about as large as a saved take may be; recording then ends by itself. */
+    /** True when the file can't be written (a full disk) and too much waits in memory; recording then ends by itself. */
     public static boolean isOverSizeBudget() {
         Session current = session;
         return current != null && current.estimatedBytes >= SIZE_BUDGET;
     }
 
-    // Below the store's own limit: the estimate is rough and saving still needs to fit
-    static final long SIZE_BUDGET = OverdubStore.SIZE_BUDGET / 10 * 8;
+    static final long SIZE_BUDGET = 400L * 1024 * 1024;
 
     // Server thread: blocks changing now are the replay's own world, not something the take did
     private static boolean worldChange;
@@ -440,12 +443,14 @@ public final class OverdubRecorder {
         int kept = OverdubRewind.keptFrame(current.frames.size(), ticks);
         java.util.Set<OverdubRewind.Position> pending = new java.util.HashSet<>();
         for (BlockKey key : current.dirtyBlocks.keySet()) pending.add(new OverdubRewind.Position(key.dimension, key.position));
-        var restores = OverdubRewind.blocks(current.frames, kept, pending);
+        var restores = OverdubRewind.blocks(current.frames.blocks(), kept, pending);
         OverdubTake.Frame frame = current.frames.get(kept);
-        current.frames.subList(kept + 1, current.frames.size()).clear();
-        current.frameBytes.size(current.frames.size());
+        // A finished take keeps its frames, the next attempt gets its own
+        if (!current.holding) current.frames.truncate(kept + 1);
+        if (!current.holding) current.frameBytes.size(current.frames.size());
         current.estimatedBytes = 0;
-        for (int i = 0; i < current.frameBytes.size(); i++) current.estimatedBytes += current.frameBytes.getLong(i);
+        current.writtenFrames = current.frames.writtenFrames();
+        for (int i = current.writtenFrames; i < current.frameBytes.size(); i++) current.estimatedBytes += current.frameBytes.getLong(i);
         current.tickCount = current.frames.size();
         current.previousActorData = null;
         current.previousEntityData.clear();
@@ -571,10 +576,9 @@ public final class OverdubRecorder {
         }
         current.server.tickRateManager().setFrozen(true);
         current.holding = true;
-        // Its own list: going back to frame zero shortens the session's
         return new OverdubTake(current.replayUuid, current.id, current.profile.id(), current.name,
             current.startTick, current.createdAtMillis, current.dimension, current.profile, current.replacedPlayer,
-            new ArrayList<>(current.frames));
+            current.frames);
     }
 
     public static boolean isHoldingWorld() {
@@ -610,7 +614,10 @@ public final class OverdubRecorder {
     }
 
     public static void cancel() {
+        Session current = session;
         session = null;
+        // A held one already belongs to the take that is being saved
+        if (current != null && !current.holding) current.frames.discard();
     }
 
     private record BlockKey(String dimension, long position) {}
@@ -646,10 +653,11 @@ public final class OverdubRecorder {
         final GameProfile profile;
         final String dimension;
         final long createdAtMillis = System.currentTimeMillis();
-        final List<OverdubTake.Frame> frames = new ArrayList<>();
-        // Estimated saved size of each frame and of all of them (server thread)
+        final OverdubFrames frames;
+        // Estimated size of each frame, and of the ones that are only in memory (server thread)
         final it.unimi.dsi.fastutil.longs.LongArrayList frameBytes = new it.unimi.dsi.fastutil.longs.LongArrayList();
         long estimatedBytes;
+        int writtenFrames;
         final Map<BlockKey, ServerLevel> dirtyBlocks = new LinkedHashMap<>();
         final Set<UUID> trackedEntities = new HashSet<>();
         final Map<UUID, CompoundTag> previousEntityData = new HashMap<>();
@@ -674,6 +682,11 @@ public final class OverdubRecorder {
             this.replacedPlayer = replacedPlayer;
             this.profile = profile;
             this.dimension = dimension;
+            try {
+                this.frames = OverdubStore.record(replayUuid, this.id, profile, name, startTick, this.createdAtMillis, dimension, replacedPlayer);
+            } catch (java.io.IOException exception) {
+                throw new java.io.UncheckedIOException("Unable to write the take to the disk", exception);
+            }
         }
     }
 }
