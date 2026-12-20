@@ -202,6 +202,7 @@ public class ReplayServer extends IntegratedServer {
     private final boolean project;
     /** What is trimmed away from the recordings of the project: playback jumps over it. */
     private volatile com.moulberry.flashback.project.TimelineCuts cuts = com.moulberry.flashback.project.TimelineCuts.NONE;
+    private volatile List<com.moulberry.flashback.project.RecordingCuts> recordingCuts = List.of();
     /**
      * Set by the export together with {@link #jumpToTick} when that jump goes over a cut: what is between is then
      * passed quietly, as when the timeline is clicked, instead of being played into the film all at once.
@@ -223,10 +224,13 @@ public class ReplayServer extends IntegratedServer {
         this.playbackUUID = info.playbackUUID();
         this.playbackSources = List.copyOf(info.sources());
         this.metadata = info.metadata();
-        this.project = info.cuts() != null;
-        if (info.cuts() != null) {
-            this.cuts = info.cuts();
+        this.project = info.project();
+        this.recordingCuts = List.copyOf(info.recordingCuts());
+        int[] lengths = new int[this.playbackSources.size()];
+        for (int i = 0; i < lengths.length; i++) {
+            lengths[i] = com.moulberry.flashback.project.ReplayProject.durationOf(this.playbackSources.get(i).metadata());
         }
+        this.cuts = com.moulberry.flashback.project.TimelineCuts.of(lengths, this.recordingCuts);
 
         this.gamePacketHandler = new ReplayGamePacketHandler(this);
         this.configurationPacketHandler = new ReplayConfigurationPacketHandler(this);
@@ -295,8 +299,19 @@ public class ReplayServer extends IntegratedServer {
         return this.cuts;
     }
 
-    public void setCuts(com.moulberry.flashback.project.TimelineCuts cuts) {
-        this.cuts = cuts;
+    /** How each recording on the timeline is cut up in the editor, in order. */
+    public List<com.moulberry.flashback.project.RecordingCuts> getRecordingCuts() {
+        return this.recordingCuts;
+    }
+
+    public void setRecordingCuts(List<com.moulberry.flashback.project.RecordingCuts> recordingCuts) {
+        List<PlaybackSource.Segment> segments = this.getSegments();
+        int[] lengths = new int[segments.size()];
+        for (int i = 0; i < lengths.length; i++) {
+            lengths[i] = segments.get(i).lengthTicks();
+        }
+        this.recordingCuts = List.copyOf(recordingCuts);
+        this.cuts = com.moulberry.flashback.project.TimelineCuts.of(lengths, this.recordingCuts);
     }
 
     private ReplayReader useChunk(PlayableChunk chunk) {

@@ -13,9 +13,12 @@ import java.util.UUID;
 
 public interface MinecraftExt {
 
-    /** {@code cuts}: what is trimmed away when a project is played, null when it is a single recording. */
+    /**
+     * {@code project}: several recordings on one timeline, not a recording on its own.
+     * {@code recordingCuts}: how each recording is cut up in the editor, in order.
+     */
     record StartReplayServerInfo(UUID playbackUUID, List<PlaybackSource> sources, FlashbackMeta metadata,
-                                 @org.jetbrains.annotations.Nullable com.moulberry.flashback.project.TimelineCuts cuts) {}
+                                 boolean project, List<com.moulberry.flashback.project.RecordingCuts> recordingCuts) {}
 
     void flashback$applyKeyframes();
     void flashback$startReplayServer(LevelStorageSource.LevelStorageAccess levelStorageAccess, PackRepository packRepository, WorldStem stem, Optional<GameRules> gameRules, StartReplayServerInfo info);

@@ -245,7 +245,8 @@ public class TimelineWindow {
         middleX = ReplayUI.scaleUi(240);
         keyframeSize = ReplayUI.scaleUi(10);
 
-        float totalTrackHeight = (editorScene.keyframeTracks.size() + 1) * (ImGui.getTextLineHeightWithSpacing() + ImGui.getStyle().getItemSpacingY());
+        // One row more than the tracks and the button under them: the lane with the pieces of the recordings
+        float totalTrackHeight = (editorScene.keyframeTracks.size() + 2) * (ImGui.getTextLineHeightWithSpacing() + ImGui.getStyle().getItemSpacingY());
         boolean showTrackScroll = totalTrackHeight > height - middleY;
 
         if (showTrackScroll) {
@@ -381,10 +382,15 @@ public class TimelineWindow {
 
         ImDrawList childDrawList = ImGui.getWindowDrawList();
 
-        float contentY = y + middleY - ImGui.getScrollY();
+        // The first row is for cutting: the buttons, and the recordings as pieces that can be clicked
+        float pieceLaneY = y + middleY - ImGui.getScrollY();
+        float pieceLaneHeight = ImGui.getTextLineHeightWithSpacing() + ImGui.getStyle().getItemSpacingY();
+        float contentY = pieceLaneY + pieceLaneHeight;
+        renderPieceButtons(replayServer, pieceLaneY);
         renderKeyframeElements(x, contentY, cursorTicks, middleX);
 
         childDrawList.pushClipRect(x + middleX + 1, y + middleY, x + width, y + height);
+        renderPieces(replayServer, childDrawList, pieceLaneY, pieceLaneHeight);
         renderKeyframes(x, contentY, mouseX, minTicks, availableTicks, totalTicks);
         childDrawList.popClipRect();
 
@@ -906,6 +912,9 @@ public class TimelineWindow {
 
         if (pressedDelete && !selectedKeyframesList.isEmpty()) {
             removeAllSelectedKeyframes();
+        } else if (pressedDelete && selectedPieceTick >= 0 && !ReplayUI.getIO().getWantTextInput() && !targetPieceIsCut()) {
+            // The piece of a recording that was clicked
+            removeOrRestorePiece();
         }
 
         if (pressedCopy && !selectedKeyframesList.isEmpty()) {
@@ -1232,6 +1241,24 @@ public class TimelineWindow {
         // Tracks
         if (mouseY > y + middleY && mouseY < y + height && mouseX > x + middleX && mouseX < x + width) {
             float lineHeight = ImGui.getTextLineHeightWithSpacing() + ImGui.getStyle().getItemSpacingY();
+
+            int pieceBefore = selectedPieceTick;
+            selectedPieceTick = -1;
+            if (mouseY < contentY) {
+                // The lane with the pieces of the recordings: a click picks the piece the buttons are about
+                int tick = Math.max(0, Math.min(totalTicks, timelineXToReplayTick(mouseX - x)));
+                com.moulberry.flashback.project.ProjectTrim.Piece piece = com.moulberry.flashback.project.ProjectTrim.pieceAt(replayServer, tick);
+                if (piece != null) {
+                    boolean same = pieceBefore >= piece.from() && pieceBefore < piece.to();
+                    if (!same || rightClicked) {
+                        selectedPieceTick = Math.max(piece.from(), Math.min(piece.to() - 1, tick));
+                    }
+                    if (rightClicked) {
+                        openPiecePopup = true;
+                    }
+                }
+                return;
+            }
 
             int trackIndex = (int) Math.max(0, Math.floor((mouseY - (contentY + 2))/lineHeight));
 
@@ -2680,9 +2707,6 @@ public class TimelineWindow {
         float right = x + width;
         float top = y + timestampHeight;
         float bottom = y + height - zoomBarHeight;
-        float textHeight = ImGui.getTextLineHeight();
-        String label = I18n.get("flashback.project.trim.cut");
-        float labelWidth = ImGuiHelper.calcTextWidth(label);
         float step = ReplayUI.scaleUi(9);
         for (int i = 0; i < cuts.count(); i++) {
             float startX = Math.max(left, x + replayTickToTimelineX(cuts.from(i)));
@@ -2693,16 +2717,178 @@ public class TimelineWindow {
             drawList.pushClipRect(startX, top, endX, bottom, true);
             drawList.addRectFilled(startX, top, endX, bottom, 0xB0101014);
             for (float lineX = startX - (bottom - top); lineX < endX; lineX += step) {
-                drawList.addLine(lineX, bottom, lineX + (bottom - top), top, 0x50FFFFFF, 1);
-            }
-            if (endX - startX > labelWidth + 10) {
-                float textY = bottom - textHeight - 3;
-                drawList.addRectFilled(startX + 3, textY - 1, startX + labelWidth + 9, textY + textHeight + 1, 0xE0101014);
-                drawList.addText(startX + 6, textY, 0xFFB0B0B8, label);
+                drawList.addLine(lineX, bottom, lineX + (bottom - top), top, 0x30FFFFFF, 1);
             }
             drawList.popClipRect();
             drawList.addLine(startX, top, startX, bottom, 0xFF8080FF, 1);
             drawList.addLine(endX, top, endX, bottom, 0xFF8080FF, 1);
+        }
+    }
+
+    // ---- Cutting: like a razor in a video editor ----
+
+    /** A tick inside the piece that was clicked in the lane, -1 when none is picked. */
+    private static int selectedPieceTick = -1;
+    private static boolean openPiecePopup = false;
+
+    /** The tick the cutting is about: the piece that was clicked, otherwise the piece under the playback head. */
+    private static int pieceTargetTick(ReplayServer replayServer) {
+        if (selectedPieceTick >= 0 && selectedPieceTick <= replayServer.getTotalReplayTicks()) {
+            return selectedPieceTick;
+        }
+        return Math.max(0, replayServer.getReplayTick());
+    }
+
+    public static boolean targetPieceIsCut() {
+        ReplayServer replayServer = Flashback.getReplayServer();
+        if (replayServer == null) {
+            return false;
+        }
+        var piece = com.moulberry.flashback.project.ProjectTrim.pieceAt(replayServer, pieceTargetTick(replayServer));
+        return piece != null && piece.cut();
+    }
+
+    private static void showCutResult(com.moulberry.flashback.project.ProjectTrim.Result result, String done, String nothing) {
+        ReplayUI.setInfoOverlayShort(I18n.get(switch (result) {
+            case DONE -> done;
+            case NOTHING_LEFT -> "flashback.cut.nothing_left";
+            case NOTHING -> nothing;
+            case FAILED -> "flashback.cut.failed";
+        }));
+    }
+
+    /** Cuts the recording through where the playback head is. */
+    public static void splitAtHead() {
+        ReplayServer replayServer = Flashback.getReplayServer();
+        if (replayServer == null) {
+            return;
+        }
+        selectedPieceTick = -1;
+        showCutResult(com.moulberry.flashback.project.ProjectTrim.splitAt(Math.max(0, replayServer.getReplayTick())),
+            "flashback.cut.split.done", "flashback.cut.split.nothing");
+    }
+
+    /** Takes the piece out of the film, or puts it back when it is out. */
+    public static void removeOrRestorePiece() {
+        ReplayServer replayServer = Flashback.getReplayServer();
+        if (replayServer == null) {
+            return;
+        }
+        int tick = pieceTargetTick(replayServer);
+        boolean cut = targetPieceIsCut();
+        selectedPieceTick = -1;
+        if (cut) {
+            showCutResult(com.moulberry.flashback.project.ProjectTrim.restoreAt(tick), "flashback.cut.restore.done", "flashback.cut.nothing");
+        } else {
+            showCutResult(com.moulberry.flashback.project.ProjectTrim.removeAt(tick), "flashback.cut.remove.done", "flashback.cut.nothing");
+        }
+    }
+
+    public static void restoreAllPieces() {
+        selectedPieceTick = -1;
+        showCutResult(com.moulberry.flashback.project.ProjectTrim.restoreAll(), "flashback.cut.restore_all.done", "flashback.cut.nothing");
+    }
+
+    /** For the menu at the top and for a right click on a piece. */
+    public static void renderCutMenuItems() {
+        if (ImGui.menuItem(I18n.get("flashback.cut.split") + "##CutSplitItem")) {
+            splitAtHead();
+        }
+        if (ImGui.menuItem(I18n.get(targetPieceIsCut() ? "flashback.cut.restore" : "flashback.cut.remove") + "##CutRemoveItem")) {
+            removeOrRestorePiece();
+        }
+        ImGui.separator();
+        if (ImGui.menuItem(I18n.get("flashback.cut.restore_all") + "##CutRestoreAll")) {
+            restoreAllPieces();
+        }
+        ImGui.separator();
+        ImGui.textDisabled(I18n.get("flashback.cut.hint"));
+    }
+
+    /** The buttons at the left of the lane with the pieces. */
+    private static void renderPieceButtons(ReplayServer replayServer, float laneY) {
+        ImGui.setCursorScreenPos(x + 8, laneY + 6);
+        if (ImGui.smallButton(I18n.get("flashback.cut.split") + "##CutSplit")) {
+            splitAtHead();
+        }
+        ImGuiHelper.tooltip(I18n.get("flashback.cut.split.tooltip"));
+        ImGui.sameLine();
+        boolean cut = targetPieceIsCut();
+        if (ImGui.smallButton(I18n.get(cut ? "flashback.cut.restore" : "flashback.cut.remove") + "##CutRemove")) {
+            removeOrRestorePiece();
+        }
+        ImGuiHelper.tooltip(I18n.get(cut ? "flashback.cut.restore.tooltip" : "flashback.cut.remove.tooltip"));
+
+        if (openPiecePopup) {
+            ImGui.openPopup("##PiecePopup");
+            openPiecePopup = false;
+        }
+        if (ImGuiHelper.beginPopup("##PiecePopup")) {
+            renderCutMenuItems();
+            ImGui.endPopup();
+        }
+    }
+
+    /** The recordings as pieces: the ones in the film in colour, the ones taken out dark. A click picks one. */
+    private static void renderPieces(ReplayServer replayServer, ImDrawList drawList, float laneY, float laneHeight) {
+        float left = x + middleX + 1;
+        float right = x + width;
+        float top = laneY + 3;
+        float bottom = laneY + laneHeight - 2;
+        float textHeight = ImGui.getTextLineHeight();
+        float textY = top + (bottom - top - textHeight) / 2;
+        float step = ReplayUI.scaleUi(7);
+        String cutLabel = I18n.get("flashback.cut.label");
+        var segments = replayServer.getSegments();
+        boolean laneHovered = mouseY >= laneY && mouseY < laneY + laneHeight && mouseX > left && mouseX < right
+            && ImGui.isWindowHovered(ImGuiHoveredFlags.RootAndChildWindows) && !ImGui.isPopupOpen("##PiecePopup");
+        int headTick = Math.max(0, replayServer.getReplayTick());
+
+        for (var piece : com.moulberry.flashback.project.ProjectTrim.pieces(replayServer)) {
+            float startX = x + replayTickToTimelineX(piece.from());
+            float endX = x + replayTickToTimelineX(piece.to());
+            if (endX <= left || startX >= right) {
+                continue;
+            }
+            float a = Math.max(startX, left - 8) + 1;
+            float b = Math.max(a + 1, Math.min(endX, right + 8) - 1);
+            boolean hovered = laneHovered && mouseX >= startX && mouseX < endX;
+            boolean selected = selectedPieceTick >= piece.from() && selectedPieceTick < piece.to();
+            boolean underHead = selectedPieceTick < 0 && headTick >= piece.from() && headTick < piece.to();
+            int colour = (piece.recording() & 1) == 0 ? 0x3FA9ED : 0xFFAA55;
+
+            String label;
+            int textColour;
+            if (piece.cut()) {
+                drawList.addRectFilled(a, top, b, bottom, hovered ? 0xFF2A2A32 : 0xFF18181C, 3);
+                drawList.pushClipRect(a, top, b, bottom, true);
+                for (float lineX = a - (bottom - top); lineX < b; lineX += step) {
+                    drawList.addLine(lineX, bottom, lineX + (bottom - top), top, 0x40FFFFFF, 1);
+                }
+                drawList.popClipRect();
+                drawList.addRect(a, top, b, bottom, 0xFF5A5A66, 3);
+                label = cutLabel;
+                textColour = 0xFFA0A0AA;
+            } else {
+                drawList.addRectFilled(a, top, b, bottom, colour | (hovered ? 0xB0000000 : 0x78000000), 3);
+                drawList.addRect(a, top, b, bottom, colour | 0xFF000000, 3);
+                label = piece.recording() < segments.size() ? (piece.recording() + 1) + ". " + segments.get(piece.recording()).name() : "";
+                textColour = 0xFFFFFFFF;
+            }
+            if (selected) {
+                drawList.addRect(a - 1, top - 1, b + 1, bottom + 1, 0xFFFFFFFF, 3, 0, 2);
+            } else if (underHead) {
+                drawList.addRect(a, top, b, bottom, 0xC0FFFFFF, 3);
+            }
+            float textX = Math.max(a, left) + 5;
+            if (b - textX > 14) {
+                drawList.pushClipRect(textX, top, b - 3, bottom, true);
+                drawList.addText(textX, textY, textColour, label);
+                drawList.popClipRect();
+            }
+            if (hovered) {
+                ImGuiHelper.drawTooltip(I18n.get(piece.cut() ? "flashback.cut.piece.tooltip_cut" : "flashback.cut.piece.tooltip"));
+            }
         }
     }
 

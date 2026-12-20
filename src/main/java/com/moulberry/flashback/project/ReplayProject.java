@@ -39,28 +39,32 @@ public final class ReplayProject {
 
     /**
      * A recording of the project. {@code file} is relative to the replays folder when it is inside it.
-     * {@code trimStart} and {@code trimEnd} are the ticks cut away from its start and its end: they stay on the
-     * timeline but are not played, see {@link TimelineCuts}.
+     * {@code cuts} is how it is cut up in the editor: the pieces taken out of the film stay on the timeline but are
+     * not played, see {@link TimelineCuts}.
      */
-    public record Recording(String file, @Nullable UUID uuid, String name, int ticks, int trimStart, int trimEnd) {
-        public Recording(String file, @Nullable UUID uuid, String name, int ticks) {
-            this(file, uuid, name, ticks, 0, 0);
+    public record Recording(String file, @Nullable UUID uuid, String name, int ticks, RecordingCuts cuts) {
+        public Recording {
+            if (cuts == null) {
+                cuts = RecordingCuts.NONE;
+            }
         }
 
-        /** The same recording trimmed like this, as far as its length allows: at least one tick is always left. */
-        public Recording withTrim(int trimStart, int trimEnd) {
-            int start = Math.max(0, Math.min(this.ticks - 1, trimStart));
-            int end = Math.max(0, Math.min(this.ticks - 1 - start, trimEnd));
-            return new Recording(this.file, this.uuid, this.name, this.ticks, start, end);
+        public Recording(String file, @Nullable UUID uuid, String name, int ticks) {
+            this(file, uuid, name, ticks, RecordingCuts.NONE);
+        }
+
+        /** The same recording cut up like this, as far as its length allows. */
+        public Recording withCuts(RecordingCuts cuts) {
+            return new Recording(this.file, this.uuid, this.name, this.ticks, cuts.fitted(this.ticks));
         }
 
         public boolean isTrimmed() {
-            return this.trimStart > 0 || this.trimEnd > 0;
+            return this.cuts.cutTicks() > 0;
         }
 
         /** How much of it is in the film. */
         public int playedTicks() {
-            return Math.max(0, this.ticks - this.trimStart - this.trimEnd);
+            return Math.max(0, this.ticks - this.cuts.cutTicks());
         }
 
         public Path path() {
@@ -142,6 +146,15 @@ public final class ReplayProject {
         return ticks;
     }
 
+    /** How each recording is cut up, in order. */
+    public List<RecordingCuts> recordingCuts() {
+        List<RecordingCuts> cuts = new ArrayList<>();
+        for (Recording recording : this.recordings) {
+            cuts.add(recording.cuts());
+        }
+        return cuts;
+    }
+
     /** The length of the film: without what is trimmed away. */
     public int playedTicks() {
         int ticks = 0;
@@ -171,12 +184,7 @@ public final class ReplayProject {
             }
             json.addProperty("name", recording.name());
             json.addProperty("ticks", recording.ticks());
-            if (recording.trimStart() > 0) {
-                json.addProperty("trimStart", recording.trimStart());
-            }
-            if (recording.trimEnd() > 0) {
-                json.addProperty("trimEnd", recording.trimEnd());
-            }
+            recording.cuts().write(json);
             list.add(json);
         }
         root.add("recordings", list);
@@ -191,9 +199,9 @@ public final class ReplayProject {
             JsonObject json = element.getAsJsonObject();
             UUID uuid = json.has("uuid") ? UUID.fromString(json.get("uuid").getAsString()) : null;
             String file = json.get("file").getAsString();
+            int ticks = json.has("ticks") ? json.get("ticks").getAsInt() : 0;
             project.recordings.add(new Recording(file, uuid, json.has("name") ? json.get("name").getAsString() : file,
-                json.has("ticks") ? json.get("ticks").getAsInt() : 0)
-                .withTrim(json.has("trimStart") ? json.get("trimStart").getAsInt() : 0, json.has("trimEnd") ? json.get("trimEnd").getAsInt() : 0));
+                ticks, RecordingCuts.read(json, ticks)));
         }
         return project;
     }
@@ -319,7 +327,7 @@ public final class ReplayProject {
             }
             opened.add(new PlaybackSource(fileSystem, metadata));
 
-            Recording current = Recording.of(path, metadata).withTrim(recording.trimStart(), recording.trimEnd());
+            Recording current = Recording.of(path, metadata).withCuts(recording.cuts());
             if (!current.equals(recording)) {
                 this.recordings.set(i, current);
                 changed = true;

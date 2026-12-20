@@ -24,37 +24,31 @@ public final class TimelineCuts {
     public static TimelineCuts of(ReplayProject project) {
         int count = project.recordings.size();
         int[] lengths = new int[count];
-        int[] starts = new int[count];
-        int[] ends = new int[count];
+        List<RecordingCuts> cuts = new ArrayList<>();
         for (int i = 0; i < count; i++) {
-            ReplayProject.Recording recording = project.recordings.get(i);
-            lengths[i] = recording.ticks();
-            starts[i] = recording.trimStart();
-            ends[i] = recording.trimEnd();
+            lengths[i] = project.recordings.get(i).ticks();
+            cuts.add(project.recordings.get(i).cuts());
         }
-        return of(lengths, starts, ends);
+        return of(lengths, cuts);
     }
 
     /**
      * @param lengths the lengths of the recordings, in order
-     * @param trimStarts how many ticks are cut from the start of each
-     * @param trimEnds how many ticks are cut from the end of each
+     * @param cuts what is taken out of each, in its own ticks
      */
-    public static TimelineCuts of(int[] lengths, int[] trimStarts, int[] trimEnds) {
+    public static TimelineCuts of(int[] lengths, List<RecordingCuts> cuts) {
         List<int[]> ranges = new ArrayList<>();
         int start = 0;
         for (int i = 0; i < lengths.length; i++) {
             int length = Math.max(0, lengths[i]);
             int end = start + length;
-            int trimStart = Math.max(0, Math.min(length, trimStarts[i]));
-            int trimEnd = Math.max(0, Math.min(length - trimStart, trimEnds[i]));
-            if (trimStart > 0) {
-                add(ranges, start, start + trimStart);
-            }
-            if (trimEnd > 0) {
+            List<Integer> own = i < cuts.size() ? cuts.get(i).fitted(length).cuts() : List.of();
+            for (int k = 0; k + 1 < own.size(); k += 2) {
+                int from = own.get(k);
+                int to = own.get(k + 1);
                 // The tick where a recording ends still shows that recording (the next one only appears a tick later),
-                // and the very last tick of the timeline is the end of the last one: both go with the cut
-                add(ranges, end - trimEnd, end + 1);
+                // and the very last tick of the timeline is the end of the last one: both go with a cut at its end
+                add(ranges, start + from, to >= length ? end + 1 : start + to);
             }
             start = end;
         }
@@ -108,6 +102,17 @@ public final class TimelineCuts {
             }
         }
         return tick;
+    }
+
+    /** The last tick before this one that is played, -1 when there is none. */
+    public int before(int tick) {
+        int candidate = tick - 1;
+        for (int i = this.bounds.length - 2; i >= 0; i -= 2) {
+            if (candidate >= this.bounds[i] && candidate < this.bounds[i + 1]) {
+                candidate = this.bounds[i] - 1;
+            }
+        }
+        return candidate;
     }
 
     /** Whether going from one tick that is played to a later one passes over a cut. */

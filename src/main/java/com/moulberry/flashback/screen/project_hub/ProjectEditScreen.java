@@ -264,7 +264,7 @@ public class ProjectEditScreen extends Screen {
                     // What was trimmed in the editor stays trimmed
                     saved.add(new Item(summary == null ? recording
                         : ReplayProject.Recording.of(summary.getPath(), summary.getReplayMetadata())
-                            .withTrim(recording.trimStart(), recording.trimEnd()), summary, i));
+                            .withCuts(recording.cuts()), summary, i));
                 }
                 this.items.addAll(0, saved);
             }

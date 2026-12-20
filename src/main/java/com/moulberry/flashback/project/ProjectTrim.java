@@ -7,42 +7,29 @@ import org.jetbrains.annotations.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Trimming the recordings of the project that is open: the start or the end of the recording under the playback head
- * is cut away at the head. Saved in the project file at once; the recordings themselves are never changed.
+ * Cutting up what is open in the editor, a project or a recording on its own: cut through at a tick, take a piece out
+ * of the film, put it back. Saved at once; the recordings themselves are never changed. What is taken out stays on
+ * the timeline and is jumped over, see {@link TimelineCuts}.
  */
 public final class ProjectTrim {
 
     public enum Result {
         DONE,
-        /** Nothing would be left of the recording. */
-        TOO_SHORT,
-        /** It was not trimmed, so there is nothing to take back. */
+        /** Nothing of the film would be left. */
+        NOTHING_LEFT,
+        /** There was nothing to do: it is already cut through here, or the piece is not taken out. */
         NOTHING,
         FAILED
     }
 
-    private ProjectTrim() {}
+    /** A piece on the timeline: its first tick, the tick after its last one, whether it is taken out of the film. */
+    public record Piece(int recording, int from, int to, boolean cut) {}
 
-    @Nullable
-    private static ReplayProject openedProject(ReplayServer server) {
-        if (!server.isProject()) {
-            return null;
-        }
-        Path file = ReplayProject.getProjectsFolder().resolve(server.getMetadata().replayIdentifier.toString()).resolve(ReplayProject.FILE_NAME);
-        if (!Files.isRegularFile(file)) {
-            return null;
-        }
-        try {
-            ReplayProject project = ReplayProject.load(file);
-            return project.recordings.size() == server.getSegments().size() ? project : null;
-        } catch (IOException e) {
-            Flashback.LOGGER.error("Unable to read the open project", e);
-            return null;
-        }
-    }
+    private ProjectTrim() {}
 
     /** The recording that is on the timeline at this tick. The end of the timeline belongs to the last one. */
     public static int recordingAt(List<PlaybackSource.Segment> segments, int tick) {
@@ -55,75 +42,172 @@ public final class ProjectTrim {
         return found;
     }
 
-    /** The recording under the playback head starts here: what is before is cut away. */
-    public static Result trimStartHere() {
-        return change(0);
+    private static RecordingCuts cutsOf(ReplayServer server, int recording) {
+        List<RecordingCuts> all = server.getRecordingCuts();
+        return recording < all.size() ? all.get(recording) : RecordingCuts.NONE;
     }
 
-    /** The recording under the playback head ends here: what comes after is cut away. */
-    public static Result trimEndHere() {
-        return change(1);
+    /** The piece that is on the timeline at this tick. */
+    @Nullable
+    public static Piece pieceAt(ReplayServer server, int tick) {
+        List<PlaybackSource.Segment> segments = server.getSegments();
+        if (segments.isEmpty()) {
+            return null;
+        }
+        int index = recordingAt(segments, Math.max(0, tick));
+        PlaybackSource.Segment segment = segments.get(index);
+        if (segment.lengthTicks() <= 0) {
+            return null;
+        }
+        int[] piece = cutsOf(server, index).piece(tick - segment.startTick(), segment.lengthTicks());
+        return new Piece(index, segment.startTick() + piece[0], segment.startTick() + piece[1], piece[2] != 0);
     }
 
-    /** The recording under the playback head is whole again. */
-    public static Result reset() {
-        return change(2);
+    /** All pieces on the timeline, in order. */
+    public static List<Piece> pieces(ReplayServer server) {
+        List<Piece> pieces = new ArrayList<>();
+        List<PlaybackSource.Segment> segments = server.getSegments();
+        for (int i = 0; i < segments.size(); i++) {
+            PlaybackSource.Segment segment = segments.get(i);
+            for (int[] piece : cutsOf(server, i).pieces(segment.lengthTicks())) {
+                pieces.add(new Piece(i, segment.startTick() + piece[0], segment.startTick() + piece[1], piece[2] != 0));
+            }
+        }
+        return pieces;
     }
 
-    private static Result change(int what) {
+    /** Cuts the recording through at this tick of the timeline. Nothing is taken out yet. */
+    public static Result splitAt(int tick) {
+        return change(tick, 0);
+    }
+
+    /** Takes the piece at this tick out of the film. */
+    public static Result removeAt(int tick) {
+        return change(tick, 1);
+    }
+
+    /** Puts the piece at this tick back into the film. */
+    public static Result restoreAt(int tick) {
+        return change(tick, 2);
+    }
+
+    /** Everything is whole again: nothing taken out, nothing cut through. */
+    public static Result restoreAll() {
+        return change(0, 3);
+    }
+
+    private static Result change(int tick, int what) {
         ReplayServer server = Flashback.getReplayServer();
         if (server == null) {
             return Result.FAILED;
         }
-        ReplayProject project = openedProject(server);
-        if (project == null) {
+        List<PlaybackSource.Segment> segments = server.getSegments();
+        if (segments.isEmpty()) {
             return Result.FAILED;
         }
-        List<PlaybackSource.Segment> segments = server.getSegments();
-        int tick = Math.max(0, server.getReplayTick());
+        List<RecordingCuts> all = new ArrayList<>();
+        for (int i = 0; i < segments.size(); i++) {
+            all.add(cutsOf(server, i));
+        }
+
+        tick = Math.max(0, tick);
         int index = recordingAt(segments, tick);
         PlaybackSource.Segment segment = segments.get(index);
-        ReplayProject.Recording recording = project.recordings.get(index);
-        if (recording.ticks() != segment.lengthTicks()) {
-            return Result.FAILED;
-        }
-        int inside = Math.max(0, Math.min(segment.lengthTicks(), tick - segment.startTick()));
+        int length = segment.lengthTicks();
+        int inside = Math.max(0, Math.min(length - 1, tick - segment.startTick()));
+        RecordingCuts before = all.get(index);
 
-        int trimStart = recording.trimStart();
-        int trimEnd = recording.trimEnd();
         switch (what) {
-            case 0 -> trimStart = inside;
-            // The tick under the head is the last one that is still played
-            case 1 -> trimEnd = Math.max(0, segment.lengthTicks() - inside - 1);
-            default -> {
-                if (trimStart == 0 && trimEnd == 0) {
+            case 0 -> all.set(index, before.withSplit(inside, length));
+            case 1 -> {
+                int[] piece = before.piece(inside, length);
+                if (piece[2] != 0) {
                     return Result.NOTHING;
                 }
-                trimStart = 0;
-                trimEnd = 0;
+                all.set(index, before.withCut(piece[0], piece[1], length));
+            }
+            case 2 -> {
+                int[] piece = before.piece(inside, length);
+                if (piece[2] == 0) {
+                    return Result.NOTHING;
+                }
+                all.set(index, before.withoutCut(piece[0], piece[1], length));
+            }
+            default -> {
+                boolean any = false;
+                for (int i = 0; i < all.size(); i++) {
+                    any |= !all.get(i).isEmpty();
+                    all.set(i, RecordingCuts.NONE);
+                }
+                if (!any) {
+                    return Result.NOTHING;
+                }
             }
         }
-        if (trimStart + trimEnd >= recording.ticks()) {
-            return Result.TOO_SHORT;
+        if (what != 3 && all.get(index).equals(before)) {
+            return Result.NOTHING;
         }
 
-        ReplayProject.Recording changed = recording.withTrim(trimStart, trimEnd);
-        if (changed.equals(recording)) {
-            return what == 2 ? Result.NOTHING : Result.DONE;
+        int left = 0;
+        for (int i = 0; i < segments.size(); i++) {
+            left += segments.get(i).lengthTicks() - all.get(i).cutTicks();
         }
-        long modifiedBefore = project.modified;
-        project.recordings.set(index, changed);
-        project.modified = System.currentTimeMillis();
-        try {
-            project.save();
-        } catch (IOException e) {
-            Flashback.LOGGER.error("Unable to save the trimmed project", e);
-            project.recordings.set(index, recording);
-            project.modified = modifiedBefore;
+        if (left <= 0) {
+            return Result.NOTHING_LEFT;
+        }
+
+        if (!save(server, segments, all)) {
             return Result.FAILED;
         }
-        server.setCuts(TimelineCuts.of(project));
+        server.setRecordingCuts(all);
+
+        // The playback head does not stay inside what was just taken out
+        TimelineCuts cuts = server.getCuts();
+        int head = server.getReplayTick();
+        if (what == 1 && cuts.contains(head)) {
+            int after = cuts.skip(head);
+            if (after > server.getTotalReplayTicks()) {
+                after = cuts.before(head);
+            }
+            if (after >= 0 && after != head) {
+                server.goToReplayTick(after);
+            }
+        }
         return Result.DONE;
+    }
+
+    private static boolean save(ReplayServer server, List<PlaybackSource.Segment> segments, List<RecordingCuts> all) {
+        try {
+            if (!server.isProject()) {
+                if (segments.size() != 1) {
+                    return false;
+                }
+                RecordingTrims.set(server.getMetadata().replayIdentifier, all.get(0));
+                return true;
+            }
+            Path file = ReplayProject.getProjectsFolder().resolve(server.getMetadata().replayIdentifier.toString()).resolve(ReplayProject.FILE_NAME);
+            if (!Files.isRegularFile(file)) {
+                return false;
+            }
+            ReplayProject project = ReplayProject.load(file);
+            if (project.recordings.size() != segments.size()) {
+                return false;
+            }
+            for (int i = 0; i < segments.size(); i++) {
+                if (project.recordings.get(i).ticks() != segments.get(i).lengthTicks()) {
+                    return false;
+                }
+            }
+            for (int i = 0; i < segments.size(); i++) {
+                project.recordings.set(i, project.recordings.get(i).withCuts(all.get(i)));
+            }
+            project.modified = System.currentTimeMillis();
+            project.save();
+            return true;
+        } catch (IOException e) {
+            Flashback.LOGGER.error("Unable to save the cuts", e);
+            return false;
+        }
     }
 
 }

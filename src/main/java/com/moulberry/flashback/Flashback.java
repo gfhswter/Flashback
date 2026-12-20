@@ -1278,7 +1278,8 @@ public class Flashback implements ModInitializer, ClientModInitializer {
 
         // Actually load
         List<com.moulberry.flashback.project.PlaybackSource> sources = new ArrayList<>();
-        com.moulberry.flashback.project.TimelineCuts cuts = null;
+        List<com.moulberry.flashback.project.RecordingCuts> recordingCuts = List.of();
+        boolean isProject = false;
         boolean started = false;
         try {
             FlashbackMeta metadata;
@@ -1289,7 +1290,8 @@ public class Flashback implements ModInitializer, ClientModInitializer {
                     // Several recordings on one timeline
                     com.moulberry.flashback.project.ReplayProject project = com.moulberry.flashback.project.ReplayProject.load(path);
                     metadata = project.open(sources);
-                    cuts = com.moulberry.flashback.project.TimelineCuts.of(project);
+                    recordingCuts = project.recordingCuts();
+                    isProject = true;
                 } else {
                     FileSystem playbackFileSystem = FileSystems.newFileSystem(path);
                     try {
@@ -1304,6 +1306,9 @@ public class Flashback implements ModInitializer, ClientModInitializer {
                         return;
                     }
                     sources.add(new com.moulberry.flashback.project.PlaybackSource(playbackFileSystem, metadata));
+                    // A recording on its own can be cut up too
+                    recordingCuts = List.of(com.moulberry.flashback.project.RecordingTrims.get(metadata.replayIdentifier,
+                        com.moulberry.flashback.project.ReplayProject.durationOf(metadata)));
                 }
 
                 // Log any changes to mod list
@@ -1360,7 +1365,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
                 ), complete.dimensionsRegistryAccess());
             }, WorldStem::new, Util.backgroundExecutor(), executor)).get();
 
-            ((MinecraftExt)Minecraft.getInstance()).flashback$startReplayServer(access, packRepository, worldStem, Optional.of(gameRules), new MinecraftExt.StartReplayServerInfo(replayUuid, sources, metadata, cuts));
+            ((MinecraftExt)Minecraft.getInstance()).flashback$startReplayServer(access, packRepository, worldStem, Optional.of(gameRules), new MinecraftExt.StartReplayServerInfo(replayUuid, sources, metadata, isProject, recordingCuts));
             started = true;
 
             TaskbarManager.launchTaskbarManager();
