@@ -1278,6 +1278,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
 
         // Actually load
         List<com.moulberry.flashback.project.PlaybackSource> sources = new ArrayList<>();
+        com.moulberry.flashback.project.TimelineCuts cuts = null;
         boolean started = false;
         try {
             FlashbackMeta metadata;
@@ -1286,7 +1287,9 @@ public class Flashback implements ModInitializer, ClientModInitializer {
 
                 if (com.moulberry.flashback.project.ReplayProject.isProjectFile(path)) {
                     // Several recordings on one timeline
-                    metadata = com.moulberry.flashback.project.ReplayProject.load(path).open(sources);
+                    com.moulberry.flashback.project.ReplayProject project = com.moulberry.flashback.project.ReplayProject.load(path);
+                    metadata = project.open(sources);
+                    cuts = com.moulberry.flashback.project.TimelineCuts.of(project);
                 } else {
                     FileSystem playbackFileSystem = FileSystems.newFileSystem(path);
                     try {
@@ -1357,7 +1360,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
                 ), complete.dimensionsRegistryAccess());
             }, WorldStem::new, Util.backgroundExecutor(), executor)).get();
 
-            ((MinecraftExt)Minecraft.getInstance()).flashback$startReplayServer(access, packRepository, worldStem, Optional.of(gameRules), new MinecraftExt.StartReplayServerInfo(replayUuid, sources, metadata));
+            ((MinecraftExt)Minecraft.getInstance()).flashback$startReplayServer(access, packRepository, worldStem, Optional.of(gameRules), new MinecraftExt.StartReplayServerInfo(replayUuid, sources, metadata, cuts));
             started = true;
 
             TaskbarManager.launchTaskbarManager();

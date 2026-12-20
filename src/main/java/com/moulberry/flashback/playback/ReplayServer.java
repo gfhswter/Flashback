@@ -198,6 +198,23 @@ public class ReplayServer extends IntegratedServer {
     private final List<PlaybackSource> playbackSources;
     private boolean initializedWithSnapshot = false;
 
+    /** A project is played (also one with a single recording), not a recording on its own. */
+    private final boolean project;
+    /** What is trimmed away from the recordings of the project: playback jumps over it. */
+    private volatile com.moulberry.flashback.project.TimelineCuts cuts = com.moulberry.flashback.project.TimelineCuts.NONE;
+    /**
+     * Set by the export together with {@link #jumpToTick} when that jump goes over a cut: what is between is then
+     * passed quietly, as when the timeline is clicked, instead of being played into the film all at once.
+     */
+    public volatile boolean quietJump = false;
+    /**
+     * Counts down after playback arrived at another recording of the project. The loading screens the game shows then
+     * pause it for a moment, which must not stop a playback that was running.
+     */
+    private int loadingNextRecordingTicks = 0;
+    /** While several steps are made in one go: the export is only told when the last one is done. */
+    private boolean holdFinishedServerTick = false;
+
     private final IgnoredCustomPayloads ignoredCustomPayloads = new IgnoredCustomPayloads();
 
     public ReplayServer(Thread thread, Minecraft minecraft, LevelStorageSource.LevelStorageAccess levelStorageAccess, PackRepository packRepository, WorldStem worldStem,
@@ -206,6 +223,10 @@ public class ReplayServer extends IntegratedServer {
         this.playbackUUID = info.playbackUUID();
         this.playbackSources = List.copyOf(info.sources());
         this.metadata = info.metadata();
+        this.project = info.cuts() != null;
+        if (info.cuts() != null) {
+            this.cuts = info.cuts();
+        }
 
         this.gamePacketHandler = new ReplayGamePacketHandler(this);
         this.configurationPacketHandler = new ReplayConfigurationPacketHandler(this);
@@ -240,6 +261,12 @@ public class ReplayServer extends IntegratedServer {
         }
 
         this.totalTicks = ticks;
+
+        // A project whose start is trimmed away opens where its film starts
+        int firstPlayed = this.cuts.skip(0);
+        if (firstPlayed > 0 && firstPlayed < ticks) {
+            this.jumpToTick = firstPlayed;
+        }
     }
 
     /** The index of the recording shown when playback arrives at this tick: at a boundary still the one that ends. */
@@ -257,6 +284,19 @@ public class ReplayServer extends IntegratedServer {
     /** The recordings on the timeline, one after another. One in a normal replay. */
     public List<PlaybackSource.Segment> getSegments() {
         return this.segments;
+    }
+
+    public boolean isProject() {
+        return this.project;
+    }
+
+
+    public com.moulberry.flashback.project.TimelineCuts getCuts() {
+        return this.cuts;
+    }
+
+    public void setCuts(com.moulberry.flashback.project.TimelineCuts cuts) {
+        this.cuts = cuts;
     }
 
     private ReplayReader useChunk(PlayableChunk chunk) {
@@ -1091,21 +1131,45 @@ public class ReplayServer extends IntegratedServer {
         }
 
         // Pause replay if game is paused (by opening the ESC pause menu for example)
+        boolean waitingForWorld = false;
         if (!this.replayPaused && this.isPaused()) {
-            this.replayPaused = true;
+            if (this.loadingNextRecordingTicks > 0 && !(Minecraft.getInstance().gui.screen() instanceof net.minecraft.client.gui.screens.PauseScreen)) {
+                // The game only stands still for the loading screens of the next recording of the project:
+                // playback goes on by itself when its world is there
+                waitingForWorld = true;
+            } else {
+                this.replayPaused = true;
+            }
+        }
+        if (this.loadingNextRecordingTicks > 0) {
+            this.loadingNextRecordingTicks -= 1;
         }
 
         com.moulberry.flashback.overdub.OverdubGhosts.drive(this);
 
         // Update current tick
         boolean normalPlayback = false;
+        boolean quietly = false;
         if (this.jumpToTick >= 0) {
             this.targetTick = this.jumpToTick;
             this.jumpToTick = -1;
+            quietly = this.quietJump;
+            this.quietJump = false;
+        } else if (waitingForWorld) {
+            // Stays where it is
         } else if (!this.replayPaused && this.targetTick < this.getTotalReplayTicks()) {
-            // Normal playback
-            this.targetTick += 1;
-            normalPlayback = true;
+            int next = this.cuts.skip(this.targetTick + 1);
+            if (next == this.targetTick + 1) {
+                // Normal playback
+                this.targetTick += 1;
+                normalPlayback = true;
+            } else if (next > this.getTotalReplayTicks()) {
+                // The rest of the timeline is trimmed away: the film ends here
+                this.replayPaused = true;
+            } else {
+                // Over what is trimmed away, like a click further on the timeline
+                this.targetTick = next;
+            }
         } else if (this.targetTick >= this.getTotalReplayTicks() && this.currentTick >= this.getTotalReplayTicks()) {
             // Pause when reaching end of replay
             this.replayPaused = true;
@@ -1113,7 +1177,7 @@ public class ReplayServer extends IntegratedServer {
 
         ServerTickRateManager tickRateManager = this.tickRateManager();
         ((ServerTickRateManagerExt)tickRateManager).flashback$setSuppressClientUpdates(true);
-        this.moveToTarget(booleanSupplier, normalPlayback);
+        this.moveToTarget(booleanSupplier, normalPlayback, quietly);
         // Sampling the others before a take: as many steps as fit in this tick, so it takes what the computer needs
         long sampleUntil = System.nanoTime() + com.moulberry.flashback.overdub.OverdubGhosts.SAMPLE_BUDGET_NANOS;
         while (com.moulberry.flashback.overdub.OverdubGhosts.keepSampling(this) && System.nanoTime() < sampleUntil) {
@@ -1121,7 +1185,7 @@ public class ReplayServer extends IntegratedServer {
             if (this.jumpToTick < 0) break;
             this.targetTick = this.jumpToTick;
             this.jumpToTick = -1;
-            this.moveToTarget(booleanSupplier, false);
+            this.moveToTarget(booleanSupplier, false, false);
         }
         ((ServerTickRateManagerExt)tickRateManager).flashback$setSuppressClientUpdates(false);
 
@@ -1218,7 +1282,7 @@ public class ReplayServer extends IntegratedServer {
         tickResourcePacks(editorState);
         this.overdubPlayback.sendAnimationUpdates();
 
-        if (this.sendFinishedServerTick.compareAndExchange(true, false)) {
+        if (!this.holdFinishedServerTick && this.sendFinishedServerTick.compareAndExchange(true, false)) {
             for (ReplayPlayer replayViewer : this.replayViewers) {
                 ServerPlayNetworking.send(replayViewer, FinishedServerTick.INSTANCE);
             }
@@ -1228,8 +1292,8 @@ public class ReplayServer extends IntegratedServer {
         }
     }
 
-    private void moveToTarget(BooleanSupplier booleanSupplier, boolean normalPlayback) {
-        if (Flashback.EXPORT_JOB != null || this.targetTick == this.currentTick || normalPlayback || this.isFrozen) {
+    private void moveToTarget(BooleanSupplier booleanSupplier, boolean normalPlayback, boolean quietly) {
+        if ((Flashback.EXPORT_JOB != null && !quietly) || this.targetTick == this.currentTick || normalPlayback || this.isFrozen) {
             this.runUpdates(booleanSupplier);
         } else {
             int realTargetTick = this.targetTick;
@@ -1249,6 +1313,7 @@ public class ReplayServer extends IntegratedServer {
                 try {
                     while (this.targetTick <= realTargetTick) {
                         this.fastForwarding = this.targetTick < realTargetTick;
+                        this.holdFinishedServerTick = this.fastForwarding;
 
                         this.runUpdates(booleanSupplier);
 
@@ -1261,6 +1326,7 @@ public class ReplayServer extends IntegratedServer {
                 } finally {
                     this.jumping = false;
                     this.fastForwarding = false;
+                    this.holdFinishedServerTick = false;
                 }
             }
         }
@@ -1638,6 +1704,7 @@ public class ReplayServer extends IntegratedServer {
         boolean changedSegment = playableChunk.segment != this.lastSnapshotSegment;
         this.lastSnapshotSegment = playableChunk.segment;
         if (changedSegment) {
+            this.loadingNextRecordingTicks = 200;
             for (ServerLevel level : this.getAllLevels()) {
                 ((com.moulberry.flashback.ext.ServerLevelExt) level).flashback$clearSendableChunks();
             }

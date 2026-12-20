@@ -857,5 +857,18 @@
   "flashback.convert_replay.done": "Replay converted",
   "flashback.convert_replay.failed": "Could not convert the replay",
   "flashback.project_hub.convert": "Convert to %s",
-  "flashback.project.edit.other_version": "from %s, converted when added"
+  "flashback.project.edit.other_version": "from %s, converted when added",
+  "flashback.project.menu": "Project",
+  "flashback.project.trim.start_here": "Trim the start of the recording here",
+  "flashback.project.trim.end_here": "Trim the end of the recording here",
+  "flashback.project.trim.reset": "Undo the trimming of this recording",
+  "flashback.project.trim.hint": "It is about the recording under the playback head",
+  "flashback.project.trim.cut": "cut",
+  "flashback.project.trim.start_done": "Start trimmed. The cut part is greyed out on the timeline",
+  "flashback.project.trim.end_done": "End trimmed. The cut part is greyed out on the timeline",
+  "flashback.project.trim.reset_done": "The recording is whole again",
+  "flashback.project.trim.too_short": "Nothing would be left of the recording",
+  "flashback.project.trim.nothing": "This recording is not trimmed",
+  "flashback.project.trim.failed": "Could not save the trimming",
+  "flashback.project.edit.trimmed": "%s (trimmed from %s)"
 }

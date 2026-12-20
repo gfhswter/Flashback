@@ -394,6 +394,7 @@ public class TimelineWindow {
 
         renderExportBar(drawList);
         renderSeparators(minorsPerMajor, x, middleX, minorSeparatorWidth, errorOffset, width, drawList, y, timestampHeight, middleY, minTicks, ticksPerMinor, showSubSeconds, majorSeparatorHeight, minorSeparatorHeight);
+        renderCuts(replayServer, drawList);
         renderSegments(replayServer, drawList);
 
         // render markers
@@ -2666,6 +2667,42 @@ public class TimelineWindow {
                     createKeyframeWithPopupTick = tick;
                 }
             }
+        }
+    }
+
+    /** In a project: what is trimmed away from its recordings, darkened and crossed out. Playback jumps over it. */
+    private static void renderCuts(ReplayServer replayServer, ImDrawList drawList) {
+        var cuts = replayServer.getCuts();
+        if (cuts.isEmpty()) {
+            return;
+        }
+        float left = x + middleX;
+        float right = x + width;
+        float top = y + timestampHeight;
+        float bottom = y + height - zoomBarHeight;
+        float textHeight = ImGui.getTextLineHeight();
+        String label = I18n.get("flashback.project.trim.cut");
+        float labelWidth = ImGuiHelper.calcTextWidth(label);
+        float step = ReplayUI.scaleUi(9);
+        for (int i = 0; i < cuts.count(); i++) {
+            float startX = Math.max(left, x + replayTickToTimelineX(cuts.from(i)));
+            float endX = Math.min(right, x + replayTickToTimelineX(Math.min(cuts.to(i), replayServer.getTotalReplayTicks())));
+            if (endX - startX < 1) {
+                continue;
+            }
+            drawList.pushClipRect(startX, top, endX, bottom, true);
+            drawList.addRectFilled(startX, top, endX, bottom, 0xB0101014);
+            for (float lineX = startX - (bottom - top); lineX < endX; lineX += step) {
+                drawList.addLine(lineX, bottom, lineX + (bottom - top), top, 0x50FFFFFF, 1);
+            }
+            if (endX - startX > labelWidth + 10) {
+                float textY = bottom - textHeight - 3;
+                drawList.addRectFilled(startX + 3, textY - 1, startX + labelWidth + 9, textY + textHeight + 1, 0xE0101014);
+                drawList.addText(startX + 6, textY, 0xFFB0B0B8, label);
+            }
+            drawList.popClipRect();
+            drawList.addLine(startX, top, startX, bottom, 0xFF8080FF, 1);
+            drawList.addLine(endX, top, endX, bottom, 0xFF8080FF, 1);
         }
     }
 

@@ -821,5 +821,18 @@
   "flashback.convert_replay.done": "Nagranie przeliczone",
   "flashback.convert_replay.failed": "Nie udało się przeliczyć nagrania",
   "flashback.project_hub.convert": "Przelicz na %s",
-  "flashback.project.edit.other_version": "z %s, przeliczy się przy dodaniu"
+  "flashback.project.edit.other_version": "z %s, przeliczy się przy dodaniu",
+  "flashback.project.menu": "Projekt",
+  "flashback.project.trim.start_here": "Przytnij początek nagrania tutaj",
+  "flashback.project.trim.end_here": "Przytnij koniec nagrania tutaj",
+  "flashback.project.trim.reset": "Cofnij przycięcie tego nagrania",
+  "flashback.project.trim.hint": "Chodzi o nagranie pod głowicą na osi czasu",
+  "flashback.project.trim.cut": "wycięte",
+  "flashback.project.trim.start_done": "Początek przycięty. Wycięty kawałek jest wyszarzony na osi czasu",
+  "flashback.project.trim.end_done": "Koniec przycięty. Wycięty kawałek jest wyszarzony na osi czasu",
+  "flashback.project.trim.reset_done": "Nagranie znów jest całe",
+  "flashback.project.trim.too_short": "Z nagrania nic by nie zostało",
+  "flashback.project.trim.nothing": "To nagranie nie jest przycięte",
+  "flashback.project.trim.failed": "Nie udało się zapisać przycięcia",
+  "flashback.project.edit.trimmed": "%s (przycięte z %s)"
 }

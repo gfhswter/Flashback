@@ -261,8 +261,10 @@ public class ProjectEditScreen extends Screen {
                 for (int i = 0; i < this.project.recordings.size(); i++) {
                     ReplaySummary summary = loaded.inProject().get(i);
                     ReplayProject.Recording recording = this.project.recordings.get(i);
+                    // What was trimmed in the editor stays trimmed
                     saved.add(new Item(summary == null ? recording
-                        : ReplayProject.Recording.of(summary.getPath(), summary.getReplayMetadata()), summary, i));
+                        : ReplayProject.Recording.of(summary.getPath(), summary.getReplayMetadata())
+                            .withTrim(recording.trimStart(), recording.trimEnd()), summary, i));
                 }
                 this.items.addAll(0, saved);
             }
@@ -601,7 +603,7 @@ public class ProjectEditScreen extends Screen {
         HubStyle.searchField(graphics, this.font, this.nameBox, "flashback.project.edit.name", this.margin, 24, this.columnWidth);
         HubStyle.searchField(graphics, this.font, this.searchBox, "flashback.project.edit.search", this.rightX, 24, this.columnWidth);
 
-        int ticks = this.items.stream().mapToInt(item -> item.recording().ticks()).sum();
+        int ticks = this.items.stream().mapToInt(item -> item.recording().playedTicks()).sum();
         String length = HubEntry.duration(ticks);
         String heading = I18n.get("flashback.project.edit.in_project", this.items.size()) + (length == null ? "" : "  ·  " + length);
         graphics.text(this.font, HubStyle.fit(this.font, heading, this.columnWidth), this.margin, 50, HubStyle.ACCENT, false);
@@ -658,8 +660,12 @@ public class ProjectEditScreen extends Screen {
 
             boolean broken = item.summary() == null || !item.summary().canOpen();
             String name = item.summary() != null ? item.summary().getReplayName() : item.recording().name();
-            String duration = HubEntry.duration(item.recording().ticks());
+            String duration = HubEntry.duration(item.recording().playedTicks());
             String detail = broken ? I18n.get("flashback.project.edit.missing") : duration == null ? "0:00" : duration;
+            if (!broken && item.recording().isTrimmed()) {
+                String whole = HubEntry.duration(item.recording().ticks());
+                detail = I18n.get("flashback.project.edit.trimmed", detail, whole == null ? "0:00" : whole);
+            }
             int textX = x + 24;
             int textWidth = iconsX - 4 - textX;
             graphics.text(this.font, HubStyle.fit(this.font, name, textWidth), textX, y + 3, broken ? HubStyle.ERROR : HubStyle.TEXT, false);

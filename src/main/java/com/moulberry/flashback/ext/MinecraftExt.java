@@ -13,7 +13,9 @@ import java.util.UUID;
 
 public interface MinecraftExt {
 
-    record StartReplayServerInfo(UUID playbackUUID, List<PlaybackSource> sources, FlashbackMeta metadata) {}
+    /** {@code cuts}: what is trimmed away when a project is played, null when it is a single recording. */
+    record StartReplayServerInfo(UUID playbackUUID, List<PlaybackSource> sources, FlashbackMeta metadata,
+                                 @org.jetbrains.annotations.Nullable com.moulberry.flashback.project.TimelineCuts cuts) {}
 
     void flashback$applyKeyframes();
     void flashback$startReplayServer(LevelStorageSource.LevelStorageAccess levelStorageAccess, PackRepository packRepository, WorldStem stem, Optional<GameRules> gameRules, StartReplayServerInfo info);

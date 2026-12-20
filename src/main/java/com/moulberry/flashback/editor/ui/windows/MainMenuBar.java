@@ -57,6 +57,15 @@ public class MainMenuBar {
         return project == null ? file.toString() : I18n.get("flashback.project.menu.recent", project.name);
     }
 
+    private static void showTrimResult(com.moulberry.flashback.project.ProjectTrim.Result result, String done) {
+        com.moulberry.flashback.editor.ui.ReplayUI.setInfoOverlayShort(I18n.get(switch (result) {
+            case DONE -> done;
+            case TOO_SHORT -> "flashback.project.trim.too_short";
+            case NOTHING -> "flashback.project.trim.nothing";
+            case FAILED -> "flashback.project.trim.failed";
+        }));
+    }
+
     /** The project that is open now, null when it is a single recording. */
     private static ReplayProject openedProject() {
         ReplayServer replayServer = Flashback.getReplayServer();
@@ -133,6 +142,23 @@ public class MainMenuBar {
             }
             ImGui.endMenu();
         }
+        ReplayServer playing = Flashback.getReplayServer();
+        if (playing != null && playing.isProject() && ImGui.beginMenu(I18n.get("flashback.project.menu") + "##Project")) {
+            // All three are about the recording under the playback head
+            if (ImGui.menuItem(I18n.get("flashback.project.trim.start_here") + "##TrimStart")) {
+                showTrimResult(com.moulberry.flashback.project.ProjectTrim.trimStartHere(), "flashback.project.trim.start_done");
+            }
+            if (ImGui.menuItem(I18n.get("flashback.project.trim.end_here") + "##TrimEnd")) {
+                showTrimResult(com.moulberry.flashback.project.ProjectTrim.trimEndHere(), "flashback.project.trim.end_done");
+            }
+            if (ImGui.menuItem(I18n.get("flashback.project.trim.reset") + "##TrimReset")) {
+                showTrimResult(com.moulberry.flashback.project.ProjectTrim.reset(), "flashback.project.trim.reset_done");
+            }
+            ImGui.separator();
+            ImGui.textDisabled(I18n.get("flashback.project.trim.hint"));
+            ImGui.endMenu();
+        }
+
         if (ImGui.menuItem(I18n.get("flashback.preferences") + "##Preferences")) {
             PreferencesWindow.open();
         }

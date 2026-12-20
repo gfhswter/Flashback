@@ -113,7 +113,7 @@ final class HubEntry {
             }
         }
         String detail = I18n.get("flashback.project_hub.recording_count", project.recordings.size()) + "  ·  " + date(project.modified);
-        return new HubEntry("project:" + project.uuid, project.name, detail, duration(project.totalTicks()),
+        return new HubEntry("project:" + project.uuid, project.name, detail, duration(project.playedTicks()),
             search.toString(), null, null, info);
     }
 
@@ -122,11 +122,11 @@ final class HubEntry {
         ReplayProject.Recording recording = project.recordings.get(index);
         String key = SLOT + project.uuid + ":" + index;
         if (summary == null) {
-            return new HubEntry(key, recording.name(), I18n.get("flashback.project.edit.missing"), duration(recording.ticks()),
+            return new HubEntry(key, recording.name(), I18n.get("flashback.project.edit.missing"), duration(recording.playedTicks()),
                 recording.name() + " " + recording.file(), null, null, null);
         }
         String world = summary.getWorldName();
-        return new HubEntry(key, summary.getReplayName(), date(summary.getLastModified()), duration(recording.ticks()),
+        return new HubEntry(key, summary.getReplayName(), date(summary.getLastModified()), duration(recording.playedTicks()),
             summary.getReplayName() + " " + recording.file() + " " + (world == null ? "" : world), summary, null, null);
     }
 

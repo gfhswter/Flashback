@@ -37,8 +37,32 @@ public final class ReplayProject {
     public static final int MAX_NAME_LENGTH = 80;
     private static final int VERSION = 1;
 
-    /** A recording of the project. {@code file} is relative to the replays folder when it is inside it. */
-    public record Recording(String file, @Nullable UUID uuid, String name, int ticks) {
+    /**
+     * A recording of the project. {@code file} is relative to the replays folder when it is inside it.
+     * {@code trimStart} and {@code trimEnd} are the ticks cut away from its start and its end: they stay on the
+     * timeline but are not played, see {@link TimelineCuts}.
+     */
+    public record Recording(String file, @Nullable UUID uuid, String name, int ticks, int trimStart, int trimEnd) {
+        public Recording(String file, @Nullable UUID uuid, String name, int ticks) {
+            this(file, uuid, name, ticks, 0, 0);
+        }
+
+        /** The same recording trimmed like this, as far as its length allows: at least one tick is always left. */
+        public Recording withTrim(int trimStart, int trimEnd) {
+            int start = Math.max(0, Math.min(this.ticks - 1, trimStart));
+            int end = Math.max(0, Math.min(this.ticks - 1 - start, trimEnd));
+            return new Recording(this.file, this.uuid, this.name, this.ticks, start, end);
+        }
+
+        public boolean isTrimmed() {
+            return this.trimStart > 0 || this.trimEnd > 0;
+        }
+
+        /** How much of it is in the film. */
+        public int playedTicks() {
+            return Math.max(0, this.ticks - this.trimStart - this.trimEnd);
+        }
+
         public Path path() {
             return Flashback.getReplayFolder().resolve(this.file).normalize();
         }
@@ -118,6 +142,15 @@ public final class ReplayProject {
         return ticks;
     }
 
+    /** The length of the film: without what is trimmed away. */
+    public int playedTicks() {
+        int ticks = 0;
+        for (Recording recording : this.recordings) {
+            ticks += recording.playedTicks();
+        }
+        return ticks;
+    }
+
     public int[] lengths() {
         return this.recordings.stream().mapToInt(Recording::ticks).toArray();
     }
@@ -138,6 +171,12 @@ public final class ReplayProject {
             }
             json.addProperty("name", recording.name());
             json.addProperty("ticks", recording.ticks());
+            if (recording.trimStart() > 0) {
+                json.addProperty("trimStart", recording.trimStart());
+            }
+            if (recording.trimEnd() > 0) {
+                json.addProperty("trimEnd", recording.trimEnd());
+            }
             list.add(json);
         }
         root.add("recordings", list);
@@ -153,7 +192,8 @@ public final class ReplayProject {
             UUID uuid = json.has("uuid") ? UUID.fromString(json.get("uuid").getAsString()) : null;
             String file = json.get("file").getAsString();
             project.recordings.add(new Recording(file, uuid, json.has("name") ? json.get("name").getAsString() : file,
-                json.has("ticks") ? json.get("ticks").getAsInt() : 0));
+                json.has("ticks") ? json.get("ticks").getAsInt() : 0)
+                .withTrim(json.has("trimStart") ? json.get("trimStart").getAsInt() : 0, json.has("trimEnd") ? json.get("trimEnd").getAsInt() : 0));
         }
         return project;
     }
@@ -279,7 +319,7 @@ public final class ReplayProject {
             }
             opened.add(new PlaybackSource(fileSystem, metadata));
 
-            Recording current = Recording.of(path, metadata);
+            Recording current = Recording.of(path, metadata).withTrim(recording.trimStart(), recording.trimEnd());
             if (!current.equals(recording)) {
                 this.recordings.set(i, current);
                 changed = true;

@@ -347,7 +347,11 @@ public class ExportJob {
         }
         ((WindowExt)(Object)Minecraft.getInstance().getWindow()).flashback$updateScaledFramebuffer(true);
 
-        List<TickInfo> ticks = calculateTicks(this.settings.editorState(), this.settings.startTick(), this.settings.endTick(), this.settings.framerate());
+        // What is trimmed away from the recordings of a project is not in the film
+        com.moulberry.flashback.project.TimelineCuts cuts = replayServer.getCuts();
+        List<TickInfo> ticks = withoutCuts(calculateTicks(this.settings.editorState(), this.settings.startTick(), this.settings.endTick(),
+            this.settings.framerate()), this.settings.startTick(), cuts);
+        int lastTargetServerTick = -1;
 
         int clientTickCount = 0;
 
@@ -368,6 +372,11 @@ public class ExportJob {
 
             // Wait until server is on correct replay tick
             long start = System.nanoTime();
+            boolean overCut = lastTargetServerTick >= 0 && cuts.between(lastTargetServerTick, targetServerTick);
+            lastTargetServerTick = targetServerTick;
+            if (overCut) {
+                replayServer.quietJump = true;
+            }
             this.setServerTickAndWait(replayServer, targetServerTick, false);
             serverTickTimeNanos += System.nanoTime() - start;
 
@@ -384,7 +393,8 @@ public class ExportJob {
             // The next recording of a project starts: everything in it has to be there from its first frame
             boolean segmentChanged = false;
             int segment = replayServer.getSegmentShownAt(targetServerTick);
-            if (segment != lastSegment) {
+            if (segment != lastSegment || overCut) {
+                // The same after a part that is trimmed away: nobody may be seen sliding to where they are now
                 lastSegment = segment;
                 segmentChanged = true;
                 this.waitForNextSegment(replayServer, targetServerTick, frozen);
@@ -1195,6 +1205,26 @@ public class ExportJob {
     }
 
     private record TickInfo(double serverTick, double clientTick, boolean frozen) {}
+
+    /** The frames that are left when the trimmed parts are taken out; time on the client goes on as if they were never there. */
+    private static List<TickInfo> withoutCuts(List<TickInfo> ticks, int startTick, com.moulberry.flashback.project.TimelineCuts cuts) {
+        if (cuts.isEmpty()) {
+            return ticks;
+        }
+        List<TickInfo> kept = new ArrayList<>();
+        double removed = 0;
+        double last = 0;
+        for (TickInfo tick : ticks) {
+            double step = tick.clientTick - last;
+            last = tick.clientTick;
+            if (cuts.contains(startTick + (int) tick.serverTick)) {
+                removed += step;
+            } else {
+                kept.add(new TickInfo(tick.serverTick, tick.clientTick - removed, tick.frozen));
+            }
+        }
+        return kept.isEmpty() ? ticks : kept;
+    }
 
     private static List<TickInfo> calculateTicks(EditorState editorState, int startTick, int endTick, double fps) {
         List<TickInfo> ticks = new ArrayList<>();
