@@ -75,6 +75,9 @@ final class Timeline {
             trackJson.addProperty("type", jsonType(track.keyframeType));
             trackJson.addProperty("name", track.customName != null ? track.customName : track.keyframeType.name());
             trackJson.addProperty("enabled", track.enabled);
+            if (track.customColour != 0) {
+                trackJson.addProperty("colour", String.format("#%06X", Integer.reverseBytes(track.customColour) >>> 8));
+            }
             JsonArray keyframes = new JsonArray();
             for (Map.Entry<Integer, Keyframe> entry : track.keyframesByTick.entrySet()) {
                 if (entry.getKey() >= from && entry.getKey() <= to) {
@@ -259,8 +262,37 @@ final class Timeline {
             this.step(new EditorSceneHistoryAction.SetKeyframe(type, index, tick, old), new EditorSceneHistoryAction.RemoveKeyframe(type, index, tick));
         }
 
+        /** Name, colour, and whether it is switched on. */
+        void look(int index, JsonObject operation) {
+            KeyframeTrack track = this.track(index);
+            int colour = track.customColour;
+            if (Game.has(operation, "colour")) {
+                try {
+                    // The editor keeps it the other way round, with the red at the end
+                    colour = 0xFF000000 | Integer.reverseBytes(Integer.parseInt(Game.string(operation, "colour").replace("#", ""), 16)) >>> 8;
+                } catch (NumberFormatException e) {
+                    throw new ToolError("'colour' has to look like #FF5555");
+                }
+            }
+            this.step(new EditorSceneHistoryAction.SetTrackLook(index, track.enabled, track.customName, track.customColour),
+                new EditorSceneHistoryAction.SetTrackLook(index, Game.bool(operation, "enabled", track.enabled),
+                    Game.string(operation, "name", track.customName), colour));
+        }
+
+        void moveTrack(int from, int to) {
+            this.track(from);
+            this.track(to);
+            this.step(new EditorSceneHistoryAction.MoveTrack(to, from), new EditorSceneHistoryAction.MoveTrack(from, to));
+        }
+
         void removeTrack(int index) {
             KeyframeType<?> type = this.track(index).keyframeType;
+            KeyframeTrack look = this.track(index);
+            if (!look.enabled || look.customName != null || look.customColour != 0) {
+                // So that undo also brings these back
+                this.step(new EditorSceneHistoryAction.SetTrackLook(index, look.enabled, look.customName, look.customColour),
+                    new EditorSceneHistoryAction.SetTrackLook(index, true, null, 0));
+            }
             for (int tick : new ArrayList<>(this.track(index).keyframesByTick.keySet())) {
                 this.remove(index, tick);
             }
@@ -287,19 +319,16 @@ final class Timeline {
         JsonArray operations = args.getAsJsonArray("operations");
         JsonArray done = new JsonArray();
         Game.scene(true, (editor, scene, stamp) -> {
-            // Names and on/off are not in the editor's history
-            List<Runnable> plain = new ArrayList<>();
             Edit edit = new Edit(scene);
             try {
                 for (JsonElement element : operations) {
-                    done.add(apply(edit, element.getAsJsonObject(), plain));
+                    done.add(apply(edit, element.getAsJsonObject()));
                 }
             } catch (RuntimeException e) {
                 edit.rollBack();
                 throw new ToolError("Nothing was changed. Operation " + done.size() + " (counted from 0): " + e.getMessage());
             }
             edit.push(Game.string(args, "description", "Claude: " + operations.size() + " changes"));
-            plain.forEach(Runnable::run);
             return null;
         });
         Game.applyKeyframes(Game.replay());
@@ -310,7 +339,7 @@ final class Timeline {
         return json;
     }
 
-    private static JsonObject apply(Edit edit, JsonObject operation, List<Runnable> plain) {
+    private static JsonObject apply(Edit edit, JsonObject operation) {
         JsonObject done = new JsonObject();
         String op = Game.string(operation, "op");
         done.addProperty("op", op);
@@ -368,18 +397,16 @@ final class Timeline {
                 int index = edit.addTrack(type(Game.string(operation, "type")));
                 done.addProperty("track", index);
                 if (Game.has(operation, "name")) {
-                    plain.add(() -> edit.track(index).customName = Game.string(operation, "name"));
+                    edit.look(index, operation);
                 }
             }
             case "remove_track" -> edit.removeTrack(Game.integer(operation, "track"));
             case "set_track" -> {
                 int index = Game.integer(operation, "track");
-                edit.track(index);
-                plain.add(() -> {
-                    KeyframeTrack track = edit.track(index);
-                    track.enabled = Game.bool(operation, "enabled", track.enabled);
-                    track.customName = Game.string(operation, "name", track.customName);
-                });
+                edit.look(index, operation);
+                if (Game.has(operation, "to_track")) {
+                    edit.moveTrack(index, Game.integer(operation, "to_track"));
+                }
             }
             default -> throw new ToolError("Unknown op '" + op + "'");
         }

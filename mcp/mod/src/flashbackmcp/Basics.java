@@ -79,7 +79,7 @@ final class Basics {
         json.addProperty("name", replay.getMetadata().name);
         json.addProperty("file", String.valueOf(Flashback.getOpenedReplayPath()));
         json.addProperty("tick", replay.getReplayTick());
-        json.addProperty("total_ticks", replay.getTotalReplayTicks());
+        Cuts.film(replay, json);
         json.addProperty("ready", Game.settled(replay));
         json.addProperty("paused", replay.replayPaused);
         json.addProperty("speed", Game.round(replay.getDesiredTickRate(true) / 20.0));

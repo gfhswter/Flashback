@@ -420,9 +420,7 @@ final class Cameras {
             int start = Game.integer(args, "start", 0);
             int end = Game.integer(args, "end", replay.getTotalReplayTicks());
             int count = Math.clamp(Game.integer(args, "count", 6), 1, 24);
-            for (int i = 0; i < count; i++) {
-                ticks.add(count == 1 ? start : start + Math.round((end - start) * (i / (float) (count - 1))));
-            }
+            ticks.addAll(Cuts.spread(replay, start, end, count));
         }
         if (ticks.isEmpty() || ticks.size() > 24) {
             throw new ToolError("Between 1 and 24 pictures are possible");

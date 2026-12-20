@@ -28,3 +28,5 @@ open(S + 'args.txt', 'w', encoding='utf8').write('\n'.join(q(a) for a in args))
 p = subprocess.Popen([build.JAVA + 'javaw.exe', '@' + S + 'args.txt'], cwd=I, stdout=open(S + 'out.log', 'w'), stderr=subprocess.STDOUT)
 open(S + 'pid.txt', 'w').write(str(p.pid))
 print('pid', p.pid)
+# Out of the user's way: the window goes off the screen, without taking the keyboard
+subprocess.Popen(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', S + 'hide.ps1', str(p.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

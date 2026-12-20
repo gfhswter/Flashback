@@ -8,7 +8,7 @@ import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { INSTRUCTIONS, TOOLS } from './tools.mjs';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const BRIDGE_DIR = process.env.FLASHBACK_MCP_DIR || path.join(os.homedir(), '.flashback-mcp');
 const INSTANCE = process.env.FLASHBACK_MCP_INSTANCE || '26.2 Flashback 3.0';
