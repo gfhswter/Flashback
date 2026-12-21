@@ -653,12 +653,16 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
         this.readSectionList(x, z, levelLightEngine, LightLayer.BLOCK, blockYMask, emptyBlockYMask, iterator2);
 
         ((ThreadedLevelLightEngineExt)levelLightEngine).flashback$submitPost(x, z, () -> {
+            // Runs later on the light thread: leaving a take or closing the replay can remove the level before that
+            ServerLevel level = this.level();
+            if (level == null) return;
+
             // Initialize light
-            LevelChunk chunkAccess = this.level().getChunk(x, z);
+            LevelChunk chunkAccess = level.getChunk(x, z);
             chunkAccess.initializeLightSources();
             ((ThreadedLevelLightEngine)levelLightEngine).initializeLight(chunkAccess, true).thenRun(() -> {
                 // Send light data
-                LevelChunk chunkAccess2 = this.level().getChunk(x, z);
+                LevelChunk chunkAccess2 = level.getChunk(x, z);
                 chunkAccess2.setLightCorrect(true);
 
                 ChunkPos chunkPos = new ChunkPos(x, z);
