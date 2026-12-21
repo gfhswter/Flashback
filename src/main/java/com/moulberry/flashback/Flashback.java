@@ -705,6 +705,7 @@ public class Flashback implements ModInitializer, ClientModInitializer {
             }
             com.moulberry.flashback.worldbuild.BuildTimeline.tickKeys();
             com.moulberry.flashback.worldbuild.BuildTools.tickClient();
+            com.moulberry.flashback.review.ReviewMode.tickClient();
             while (toggleEditModeKeyBind.consumeClick()) {
                 toggleReplayEditMode();
             }

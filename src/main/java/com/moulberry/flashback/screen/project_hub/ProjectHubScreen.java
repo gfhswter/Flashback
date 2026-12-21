@@ -109,7 +109,9 @@ public class ProjectHubScreen extends Screen {
     private int[] cardH = new int[0];
     private int contentHeight;
     private ReplayGroups groups = ReplayGroups.load();
+    private long tiktoksWritten = TikToks.lastWritten();
     private TikToks tiktoks = TikToks.load();
+    private int checkTiktoks;
     private ItemTags tags = ItemTags.load();
     private HubQuery query = HubQuery.EMPTY;
     /** The project whose recordings are shown, like an opened folder. Null: the list of everything. */
@@ -228,6 +230,16 @@ public class ProjectHubScreen extends Screen {
         if (!this.tiktoks.trySave()) {
             this.toast(Component.translatable("flashback.tiktok.save_failed"), null);
         }
+        this.tiktoksWritten = TikToks.lastWritten();
+    }
+
+    /** Looks once a second if somebody else, like Claude, put a version into a TikTok. */
+    boolean tiktoksChanged() {
+        if (this.loading || ++this.checkTiktoks < 20) {
+            return false;
+        }
+        this.checkTiktoks = 0;
+        return TikToks.lastWritten() != this.tiktoksWritten;
     }
 
     /** When this screen shows up again it reads the lists and goes on into that TikTok. */
@@ -239,6 +251,7 @@ public class ProjectHubScreen extends Screen {
     /** Makes a project a version of a TikTok, or changes the note of one that already is. */
     void saveVersion(UUID tiktok, UUID project, String note) {
         // Read again: this can come long after the list was, from a copy that took its time
+        this.tiktoksWritten = TikToks.lastWritten();
         this.tiktoks = TikToks.load();
         TikToks.TikTok target = this.tiktoks.get(tiktok);
         if (target == null) {
@@ -383,6 +396,14 @@ public class ProjectHubScreen extends Screen {
         this.needsReload = true;
         this.thumbnails.close();
         this.thumbnails = new HubThumbnails();
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (this.tiktoksChanged()) {
+            this.reload();
+        }
     }
 
     @Override
@@ -714,6 +735,7 @@ public class ProjectHubScreen extends Screen {
         this.loadFailed = false;
         this.groups = ReplayGroups.load();
         this.tags = ItemTags.load();
+        this.tiktoksWritten = TikToks.lastWritten();
         this.tiktoks = TikToks.load();
 
         LinkedHashMap<String, LinkedHashSet<String>> namespaces = this.currentNamespaces;

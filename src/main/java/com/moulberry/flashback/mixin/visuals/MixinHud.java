@@ -45,7 +45,7 @@ public abstract class MixinHud {
         this.shouldHideElements = false;
         this.cameraGameType = null;
         if (Flashback.isInReplay()) {
-            this.shouldHideElements = ReplayUI.isActive() || Flashback.isExporting();
+            this.shouldHideElements = ReplayUI.isActive() || Flashback.isExporting() || com.moulberry.flashback.review.ReviewMode.isOn();
             this.cameraGameType = Minecraft.getInstance().gameMode.getPlayerMode();
 
             Player player = this.getCameraPlayer();
@@ -58,6 +58,14 @@ public abstract class MixinHud {
                     }
                 }
             }
+        }
+    }
+
+    @Inject(method = "extractRenderState", at = @At("TAIL"))
+    public void extractRenderState_review(GuiGraphicsExtractor guiGraphics, DeltaTracker deltaTracker, CallbackInfo ci) {
+        if (!Minecraft.getInstance().gui.hud.isHidden()) {
+            guiGraphics.nextStratum();
+            com.moulberry.flashback.review.ReviewHud.draw(guiGraphics);
         }
     }
 
@@ -187,6 +195,10 @@ public abstract class MixinHud {
     @Inject(method = "canRenderCrosshairForSpectator", at = @At("HEAD"), cancellable = true, require = 0)
     public void canRenderCrosshairForSpectator(HitResult hitResult, CallbackInfoReturnable<Boolean> cir) {
         if (Flashback.isInReplay()) {
+            if (!Flashback.isExporting() && com.moulberry.flashback.review.ReviewMode.isOn()) {
+                cir.setReturnValue(true);
+                return;
+            }
             if (!Flashback.isExporting() && ReplayUI.isActive() && ReplayUI.imguiGlfw.getMouseHandledBy() == CustomImGuiImplGlfw.MouseHandledBy.GAME) {
                 cir.setReturnValue(true);
                 return;

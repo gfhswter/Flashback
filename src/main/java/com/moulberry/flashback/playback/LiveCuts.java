@@ -83,6 +83,22 @@ public final class LiveCuts {
         return tick;
     }
 
+    /** The ticks at which another shot begins, in the scene that is open. */
+    public static java.util.List<Integer> cuts(EditorState editorState) {
+        java.util.TreeSet<Integer> ticks = new java.util.TreeSet<>();
+        long stamp = editorState.acquireRead();
+        try {
+            for (KeyframeTrack track : editorState.getCurrentScene(stamp).keyframeTracks) {
+                for (int tick : track.keyframesByTick.keySet()) {
+                    if (!ticks.contains(tick) && isCut(editorState, stamp, tick)) ticks.add(tick);
+                }
+            }
+        } finally {
+            editorState.release(stamp);
+        }
+        return new java.util.ArrayList<>(ticks);
+    }
+
     private static boolean isCut(EditorState editorState, long stamp, int tick) {
         for (KeyframeTrack track : editorState.getCurrentScene(stamp).keyframeTracks) {
             if (!track.enabled || !track.keyframesByTick.containsKey(tick)) continue;

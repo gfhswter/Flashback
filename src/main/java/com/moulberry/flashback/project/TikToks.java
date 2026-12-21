@@ -138,6 +138,15 @@ public final class TikToks {
         }
     }
 
+    /** When the list was last written, to notice a version that somebody else put in. 0 without a list. */
+    public static long lastWritten() {
+        try {
+            return Files.getLastModifiedTime(Flashback.getDataDirectory().resolve(FILE_NAME)).toMillis();
+        } catch (IOException exception) {
+            return 0;
+        }
+    }
+
     /** Atomic, so a crash mid-write never loses the list. */
     public void save() throws IOException {
         JsonObject root = new JsonObject();

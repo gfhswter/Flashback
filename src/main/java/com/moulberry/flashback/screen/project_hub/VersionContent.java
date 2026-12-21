@@ -6,6 +6,8 @@ import com.moulberry.flashback.Flashback;
 import com.moulberry.flashback.FlashbackGson;
 import com.moulberry.flashback.keyframe.KeyframeRegistry;
 import com.moulberry.flashback.keyframe.KeyframeType;
+import com.moulberry.flashback.review.ReviewShots;
+import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -19,24 +21,25 @@ import java.util.UUID;
 
 /**
  * What is on the timeline of a project, to list it without opening the project: {@code elements} are the takes,
- * builds and whatever else is added to the world, {@code edits} the camera, time and sound.
+ * builds and whatever else is added to the world, {@code edits} the camera, time and sound. {@code shots}: from one cut of
+ * the camera to the next, null when that is not known.
  */
-record VersionContent(List<Item> elements, List<Item> edits) {
-    static final VersionContent EMPTY = new VersionContent(List.of(), List.of());
+record VersionContent(List<Item> elements, List<Item> edits, @Nullable ReviewShots shots) {
+    static final VersionContent EMPTY = new VersionContent(List.of(), List.of(), null);
     private static final Set<String> ELEMENT_TYPES = Set.of("OVERDUB", "WORLD_BUILD", "BLOCK_OVERRIDE", "VISIBILITY");
 
     /** A track. {@code on}: false when it is switched off in the editor. */
     record Item(String name, int colour, boolean on) {}
 
     /** Reads the disk. An unreadable state counts as an empty one: the editor deals with it when it is opened. */
-    static VersionContent read(UUID project) {
+    static VersionContent read(UUID project, int ticks) {
         Path folder = Flashback.getDataDirectory().resolve("editor_states");
         for (String suffix : new String[]{".json", ".json.old"}) {
             Path file = folder.resolve(project + suffix);
             if (!Files.isRegularFile(file)) continue;
             try {
                 JsonObject root = FlashbackGson.COMPRESSED.fromJson(Files.readString(file, StandardCharsets.UTF_8), JsonObject.class);
-                if (root != null) return of(root);
+                if (root != null) return of(root, ticks);
             } catch (Exception e) {
                 Flashback.LOGGER.warn("Unable to read what is in project {}", project, e);
             }
@@ -44,7 +47,7 @@ record VersionContent(List<Item> elements, List<Item> edits) {
         return EMPTY;
     }
 
-    private static VersionContent of(JsonObject root) {
+    private static VersionContent of(JsonObject root, int ticks) {
         Map<String, Item> elements = new LinkedHashMap<>();
         Map<String, Item> edits = new LinkedHashMap<>();
         if (root.has("scenes")) {
@@ -68,7 +71,7 @@ record VersionContent(List<Item> elements, List<Item> edits) {
                 }
             }
         }
-        return new VersionContent(new ArrayList<>(elements.values()), new ArrayList<>(edits.values()));
+        return new VersionContent(new ArrayList<>(elements.values()), new ArrayList<>(edits.values()), ReviewShots.of(root, ticks));
     }
 
     private static String typeName(String id) {

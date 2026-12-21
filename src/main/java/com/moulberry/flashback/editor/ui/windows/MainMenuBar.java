@@ -2,6 +2,7 @@ package com.moulberry.flashback.editor.ui.windows;
 
 import com.moulberry.flashback.Flashback;
 import com.moulberry.flashback.configuration.FlashbackConfigV1;
+import com.moulberry.flashback.editor.ui.ImGuiHelper;
 import com.moulberry.flashback.exporting.ExportJobQueue;
 import com.moulberry.flashback.playback.ReplayServer;
 import com.moulberry.flashback.project.ReplayProject;
@@ -32,6 +33,15 @@ public class MainMenuBar {
             minecraft.level.disconnect(Component.empty());
         }
         minecraft.disconnectWithProgressScreen();
+    }
+
+    /** Out of the replay and to the list, back to the project or the version that was open. */
+    public static void exitToProjects() {
+        ReplayProject project = openedProject();
+        exitReplay();
+        ProjectHubScreen hub = new ProjectHubScreen(new TitleScreen());
+        if (project != null) hub.selectProject(project.uuid);
+        Minecraft.getInstance().gui.setScreen(hub);
     }
 
     private static Path cachedProjectPath = null;
@@ -134,11 +144,7 @@ public class MainMenuBar {
                 Minecraft.getInstance().gui.setScreen(ProjectEditScreen.edit(hub, project));
             }
             if (ImGui.menuItem(I18n.get("flashback.exit_replay") + "##ExitReplay")) {
-                exitReplay();
-                ProjectHubScreen hub = new ProjectHubScreen(new TitleScreen());
-                // Back to the version that was open
-                if (project != null) hub.selectProject(project.uuid);
-                Minecraft.getInstance().gui.setScreen(hub);
+                exitToProjects();
             }
             ImGui.endMenu();
         }
@@ -149,6 +155,13 @@ public class MainMenuBar {
             ImGui.endMenu();
         }
         if (playing != null) LiveSceneMenu.render();
+        if (playing != null) {
+            // After this frame: the windows go away
+            if (ImGui.menuItem(I18n.get("flashback.review") + "##Review")) {
+                Minecraft.getInstance().schedule(com.moulberry.flashback.review.ReviewMode::start);
+            }
+            ImGuiHelper.tooltip(I18n.get("flashback.review.tooltip"));
+        }
 
         if (ImGui.menuItem(I18n.get("flashback.preferences") + "##Preferences")) {
             PreferencesWindow.open();

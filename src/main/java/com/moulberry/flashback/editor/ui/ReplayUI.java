@@ -479,6 +479,11 @@ public class ReplayUI {
             return false;
         }
 
+        // Notes are drawn from inside the world, without the windows
+        if (com.moulberry.flashback.review.ReviewMode.isOn()) {
+            return false;
+        }
+
         if (Minecraft.getInstance().gui.hud.isHidden()) {
             return false;
         }

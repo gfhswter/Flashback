@@ -5,6 +5,10 @@ import com.moulberry.flashback.FlashbackSystemToasts;
 import com.moulberry.flashback.project.ProjectCopies;
 import com.moulberry.flashback.project.ReplayProject;
 import com.moulberry.flashback.project.TikToks;
+import com.moulberry.flashback.review.ReviewMode;
+import com.moulberry.flashback.review.ReviewNote;
+import com.moulberry.flashback.review.ReviewNotes;
+import com.moulberry.flashback.review.ReviewShots;
 import com.moulberry.flashback.state.EditorStateManager;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -44,6 +48,11 @@ public class TikTokScreen extends Screen {
     private static final int GAP = 6;
     private static final int VERSION_HEIGHT = 44;
     private static final int LINE_HEIGHT = 18;
+    private static final int CUT_WIDTH = 44;
+    private static final int CUT_HEIGHT = 26;
+
+    /** A shot of the video that can be clicked: where it is drawn, and its first tick. */
+    private record Cut(int x, int y, int tick) {}
 
     private final ProjectHubScreen hub;
     private final TikToks.TikTok tiktok;
@@ -62,6 +71,7 @@ public class TikTokScreen extends Screen {
     private HubButton newButton;
     private HubButton backButton;
     private HubButton openButton;
+    private HubButton reviewButton;
     private HubButton copyButton;
     private HubButton shotsButton;
     private HubButton noteButton;
@@ -78,6 +88,7 @@ public class TikTokScreen extends Screen {
     private int bodyY;
     private int nameX;
     private int nameRight;
+    private final List<Cut> cuts = new ArrayList<>();
     private double listScroll;
     private double bodyScroll;
     private int bodyHeight;
@@ -108,7 +119,9 @@ public class TikTokScreen extends Screen {
         this.noteButton = this.add(HubButton.Style.SECONDARY, Component.translatable("flashback.tiktok.edit_note"), this::editNote);
         this.asideButton = this.add(HubButton.Style.SECONDARY, Component.translatable("flashback.tiktok.aside"), this::putAside);
         this.copyButton = this.add(HubButton.Style.SECONDARY, CommonComponents.EMPTY, this::copy);
-        this.openButton = this.add(HubButton.Style.PRIMARY, CommonComponents.EMPTY, this::open);
+        this.openButton = this.add(HubButton.Style.SECONDARY, CommonComponents.EMPTY, this::open);
+        this.reviewButton = this.add(HubButton.Style.PRIMARY, Component.translatable("flashback.review"), () -> this.review(0));
+        this.reviewButton.setTooltip(Tooltip.create(Component.translatable("flashback.review.tooltip")));
         this.newButton.setTooltip(Tooltip.create(Component.translatable("flashback.tiktok.new_version.hint")));
         this.copyButton.setTooltip(Tooltip.create(Component.translatable("flashback.tiktok.copy.hint")));
         this.asideButton.setTooltip(Tooltip.create(Component.translatable("flashback.tiktok.aside.hint")));
@@ -126,6 +139,16 @@ public class TikTokScreen extends Screen {
     }
 
     @Override
+    public void tick() {
+        super.tick();
+        if (this.hub.tiktoksChanged()) {
+            // The list is read again and comes back here
+            this.hub.returnTo(this.tiktok.id, this.chosen);
+            this.minecraft.gui.setScreen(this.hub);
+        }
+    }
+
+    @Override
     public void removed() {
         this.thumbnails.close();
     }
@@ -136,7 +159,7 @@ public class TikTokScreen extends Screen {
     }
 
     private int widthOf(HubButton button) {
-        return this.font.width(button.getMessage()) + (button == this.openButton ? 26 : 14);
+        return this.font.width(button.getMessage()) + (button == this.reviewButton ? 26 : 14);
     }
 
     private void placeWidgets() {
@@ -158,6 +181,7 @@ public class TikTokScreen extends Screen {
 
         TikToks.Version version = this.version();
         this.openButton.visible = version != null;
+        this.reviewButton.visible = version != null;
         this.copyButton.visible = version != null;
         int titleY = this.top + 8;
         this.titleWidth = this.detailWidth;
@@ -165,13 +189,13 @@ public class TikTokScreen extends Screen {
         if (version != null) {
             this.openButton.setMessage(Component.translatable("flashback.tiktok.open", version.number()));
             this.copyButton.setMessage(Component.translatable("flashback.tiktok.copy", this.tiktok.nextNumber()));
-            int needed = this.widthOf(this.openButton) + this.widthOf(this.copyButton) + GAP * 2;
+            int needed = this.widthOf(this.reviewButton) + this.widthOf(this.openButton) + this.widthOf(this.copyButton) + GAP * 3;
             if (this.detailWidth - needed >= 110) {
-                this.placeRight(titleY, this.openButton, this.copyButton);
+                this.placeRight(titleY, this.reviewButton, this.openButton, this.copyButton);
                 this.titleWidth = this.detailWidth - needed;
             } else {
-                // Not enough room next to the name: the two main actions get their own row
-                this.placeRight(this.bodyY - 2, this.openButton, this.copyButton);
+                // Not enough room next to the name: the main actions get their own row
+                this.placeRight(this.bodyY - 2, this.reviewButton, this.openButton, this.copyButton);
                 this.bodyY += BUTTON_HEIGHT + 6;
             }
         }
@@ -193,6 +217,7 @@ public class TikTokScreen extends Screen {
     private void updateActions() {
         HubEntry entry = this.entry();
         this.openButton.active = entry != null && entry.canRunPrimary() && !this.copying;
+        this.reviewButton.active = this.openButton.active;
         this.copyButton.active = entry != null && !this.copying;
         this.shotsButton.active = entry != null && !this.copying;
         this.noteButton.active = this.version() != null;
@@ -224,7 +249,7 @@ public class TikTokScreen extends Screen {
                 list.add(HubEntry.ofSlot(read, i, entry.project.summaries().get(i)));
             }
             if (!this.contents.containsKey(project)) {
-                CompletableFuture.supplyAsync(() -> VersionContent.read(project), Util.backgroundExecutor())
+                CompletableFuture.supplyAsync(() -> VersionContent.read(project, read.totalTicks()), Util.backgroundExecutor())
                     .thenAcceptAsync(content -> this.contents.put(project, content), net.minecraft.client.Minecraft.getInstance());
             }
         }
@@ -256,6 +281,15 @@ public class TikTokScreen extends Screen {
     private void open() {
         HubEntry entry = this.entry();
         if (entry != null && this.openButton.active) {
+            this.hub.openVersion(this, entry);
+        }
+    }
+
+    /** Opens the version right inside its world, to draw on it what should change. */
+    private void review(int tick) {
+        HubEntry entry = this.entry();
+        if (entry != null && this.reviewButton.active) {
+            ReviewMode.whenOpened(entry.project.project().uuid, tick);
             this.hub.openVersion(this, entry);
         }
     }
@@ -397,6 +431,13 @@ public class TikTokScreen extends Screen {
         if (super.mouseClicked(event, doubleClick)) {
             return true;
         }
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            Cut cut = this.cutAt(event.x(), event.y());
+            if (cut != null) {
+                this.review(cut.tick);
+                return true;
+            }
+        }
         int index = event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT ? this.versionAt(event.x(), event.y()) : -1;
         if (index < 0) {
             return false;
@@ -445,7 +486,7 @@ public class TikTokScreen extends Screen {
             (HEADER_HEIGHT - this.font.lineHeight) / 2 + 1, HubStyle.TEXT, false);
 
         this.drawVersions(graphics, mouseX, mouseY);
-        this.drawDetails(graphics);
+        this.drawDetails(graphics, mouseX, mouseY);
 
         graphics.fill(0, this.footerTop - 1, this.width, this.footerTop, HubStyle.LINE);
         graphics.fill(0, this.footerTop, this.width, this.height, HubStyle.BAR);
@@ -477,6 +518,13 @@ public class TikTokScreen extends Screen {
             graphics.text(this.font, Component.translatable("flashback.tiktok.version", version.number()).withStyle(ChatFormatting.BOLD),
                 textX, y + 6, HubStyle.TEXT, false);
             boolean broken = entry == null || entry.isBroken();
+            ReviewNotes.Count notes = ReviewNotes.count(version.project());
+            if (notes.todo() + notes.check() > 0) {
+                // To look at first: that is the user's turn
+                boolean check = notes.check() > 0;
+                HubStyle.badge(graphics, this.font, I18n.get(check ? "flashback.review.count.check" : "flashback.review.count.todo",
+                    check ? notes.check() : notes.todo()), x + width - 4, y + 4, true, check ? 0xFF8BE08F : HubStyle.ACCENT);
+            }
             String note = entry == null ? I18n.get("flashback.tiktok.missing") : broken ? I18n.get("flashback.project_hub.badge.broken") : version.note();
             // Two lines for the note: it is what tells the versions apart
             List<FormattedCharSequence> lines = this.font.split(Component.literal(note), Math.max(20, textWidth));
@@ -506,7 +554,8 @@ public class TikTokScreen extends Screen {
         }
     }
 
-    private void drawDetails(GuiGraphicsExtractor graphics) {
+    private void drawDetails(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+        this.cuts.clear();
         int x = this.detailX;
         int y = this.top + 8;
         TikToks.Version version = this.version();
@@ -532,8 +581,12 @@ public class TikTokScreen extends Screen {
         this.bodyScroll = Mth.clamp(this.bodyScroll, 0, this.maxBodyScroll());
         int start = this.bodyY - (int) this.bodyScroll;
         graphics.enableScissor(x, this.bodyY, x + this.detailWidth, this.footerTop - 1);
-        int bottom = this.drawShots(graphics, x, start);
         VersionContent content = this.contents.get(this.chosen);
+        int bottom = start;
+        if (content != null && content.shots() != null && !this.shots.isEmpty()) {
+            bottom = this.drawCuts(graphics, content.shots(), version.project(), x, bottom, mouseX, mouseY);
+        }
+        bottom = this.drawShots(graphics, x, bottom);
         if (content == null) {
             graphics.text(this.font, LoadingDotsText.get(Util.getMillis()), x, bottom, HubStyle.MUTED, false);
             bottom += LINE_HEIGHT;
@@ -563,6 +616,53 @@ public class TikTokScreen extends Screen {
         graphics.text(this.font, heading, x, y, HubStyle.TEXT, false);
         graphics.text(this.font, String.valueOf(count), x + this.font.width(heading) + 6, y, HubStyle.MUTED, false);
         return y + this.font.lineHeight + 5;
+    }
+
+    @Nullable
+    private Cut cutAt(double x, double y) {
+        if (y < this.bodyY || y >= this.footerTop - 1 || !this.reviewButton.active) {
+            return null;
+        }
+        for (Cut cut : this.cuts) {
+            if (x >= cut.x && x < cut.x + CUT_WIDTH && y >= cut.y && y < cut.y + CUT_HEIGHT) {
+                return cut;
+            }
+        }
+        return null;
+    }
+
+    /** The shots of the video, with the notes on them. A click goes into the world at that moment. */
+    private int drawCuts(GuiGraphicsExtractor graphics, ReviewShots shots, UUID project, int x, int y, int mouseX, int mouseY) {
+        y = this.drawHeading(graphics, "flashback.review.shots", shots.count(), x, y);
+        List<ReviewNote> notes = ReviewNotes.count(project).shown();
+        int columns = Math.max(1, (this.detailWidth + 4) / (CUT_WIDTH + 4));
+        for (int i = 0; i < shots.count(); i++) {
+            Cut cut = new Cut(x + i % columns * (CUT_WIDTH + 4), y + i / columns * (CUT_HEIGHT + 4), shots.start(i));
+            this.cuts.add(cut);
+            boolean hovered = cut.equals(this.cutAt(mouseX, mouseY));
+            graphics.fill(cut.x, cut.y, cut.x + CUT_WIDTH, cut.y + CUT_HEIGHT, hovered ? HubStyle.CARD_HOVER : HubStyle.CARD);
+            HubStyle.border(graphics, cut.x, cut.y, CUT_WIDTH, CUT_HEIGHT, hovered ? HubStyle.ACCENT : 0xFF22242C);
+            graphics.text(this.font, String.valueOf(i + 1), cut.x + 5, cut.y + 4, HubStyle.TEXT, false);
+            graphics.text(this.font, String.format(java.util.Locale.ROOT, "%.1f s", cut.tick / 20.0), cut.x + 5, cut.y + 15, HubStyle.FAINT, false);
+            int flag = cut.x + CUT_WIDTH - 8;
+            for (ReviewNote note : notes) {
+                if (note.status != ReviewNote.Status.OK && shots.at(note.tick) == i && flag > cut.x + 14) {
+                    graphics.fill(flag, cut.y + 4, flag + 5, cut.y + 11, note.kind.colour);
+                    flag -= 7;
+                }
+            }
+            if (hovered) {
+                List<Component> lines = new ArrayList<>();
+                for (ReviewNote note : notes) {
+                    if (note.status != ReviewNote.Status.OK && shots.at(note.tick) == i) {
+                        lines.add(Component.literal(HubStyle.fit(this.font, note.number + ". " + (note.latest().isBlank() ? I18n.get(note.kind.key()) : note.latest()), 240)));
+                    }
+                }
+                lines.add(Component.translatable("flashback.review.shots.hint").withStyle(ChatFormatting.GRAY));
+                graphics.setComponentTooltipForNextFrame(this.font, lines, mouseX, mouseY);
+            }
+        }
+        return y + (shots.count() + columns - 1) / columns * (CUT_HEIGHT + 4) + 6;
     }
 
     /** Returns where the next thing goes. */
