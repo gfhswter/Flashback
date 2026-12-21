@@ -319,6 +319,8 @@ public class FFmpegAudioReader {
                 }
                 av_free(avioContext);
             }
+            // JavaCPP has only 10 native slots for a callback class, without this the 11th file fails to load
+            readCallback.close();
             if (codecContext != null) {
                 avcodec_free_context(codecContext);
             }
