@@ -25,8 +25,8 @@ public final class LiveCuts {
     private static final Queue<Integer> SENT = new ConcurrentLinkedQueue<>();
     private static volatile int shown = -1;
     private static Object viewer;
-    /** On a slow computer the world comes many ticks late: the old shot stays until then, for two seconds at most. */
-    public static final int MOST_BEHIND = 40;
+    /** On a slow computer the world comes many ticks late: the old shot stays until then, for ten seconds at most. */
+    public static final int MOST_BEHIND = 200;
 
     private LiveCuts() {
     }
