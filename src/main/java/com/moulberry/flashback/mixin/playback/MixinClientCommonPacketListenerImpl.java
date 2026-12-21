@@ -56,6 +56,10 @@ public abstract class MixinClientCommonPacketListenerImpl {
         if (clientboundCustomPayloadPacket.payload() == FinishedServerTick.INSTANCE) {
             if (Flashback.EXPORT_JOB != null) {
                 Flashback.EXPORT_JOB.onFinishedServerTick();
+            } else {
+                // In turn with the packets of that tick
+                PacketUtils.ensureRunningOnSameThread(clientboundCustomPayloadPacket, (ClientCommonPacketListenerImpl)(Object)this, this.minecraft.packetProcessor());
+                com.moulberry.flashback.playback.LiveCuts.received();
             }
             ci.cancel();
         }

@@ -93,7 +93,8 @@ public class DualCamera {
             return false;
         }
 
-        float tick = replayServer.replayPaused ? TimelineWindow.getCursorTick() : (float) replayServer.getPartialReplayTick();
+        float tick = replayServer.replayPaused ? TimelineWindow.getCursorTick()
+            : (float) com.moulberry.flashback.playback.LiveCuts.keyframeTick(replayServer, editorState, replayServer.getPartialReplayTick());
         editorState.applyKeyframes(capture, tick);
         com.moulberry.flashback.visuals.SpectateCamera.setHiddenInRenderView(capture.hiddenEntity);
         com.moulberry.flashback.visuals.SpectateCamera.setHandInRenderView(capture.shownHand);

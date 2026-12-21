@@ -1383,6 +1383,10 @@ public class ReplayServer extends IntegratedServer {
             if (this.replayViewers.isEmpty() && Flashback.EXPORT_JOB != null) {
                 Flashback.EXPORT_JOB.onFinishedServerTick();
             }
+        } else if (Flashback.EXPORT_JOB == null && !this.fastForwarding && !this.replayViewers.isEmpty()) {
+            ReplayPlayer replayViewer = this.replayViewers.get(0);
+            LiveCuts.sent(replayViewer, this.currentTick);
+            ServerPlayNetworking.send(replayViewer, FinishedServerTick.INSTANCE);
         }
     }
 
@@ -1504,6 +1508,13 @@ public class ReplayServer extends IntegratedServer {
         // Built since the last tick, in the world as it was shown then
         this.buildEdits.adopt(this.currentTick);
 
+        // Live: what goes and what comes in this tick reaches the client together, at the end of it
+        if (Flashback.EXPORT_JOB == null) {
+            for (ReplayPlayer replayViewer : this.replayViewers) {
+                if (replayViewer.connection != null) replayViewer.connection.suspendFlushing();
+            }
+        }
+
         // Always take the previous overlay off before reading the original stream. Otherwise an original packet
         // could record a block or entity of a take as its baseline.
         this.overdubPlayback.beforeReplayActions();
@@ -1534,6 +1545,10 @@ public class ReplayServer extends IntegratedServer {
             super.tickServer(booleanSupplier);
         } finally {
             this.buildEdits.setTicking(false, false);
+            // The game itself doesn't get to it when it stands still
+            for (ReplayPlayer replayViewer : this.replayViewers) {
+                if (replayViewer.connection != null) replayViewer.connection.resumeFlushing();
+            }
         }
 
         // Blocks built during this tick go onto the timeline

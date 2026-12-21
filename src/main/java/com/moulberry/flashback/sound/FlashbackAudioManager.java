@@ -60,6 +60,12 @@ public class FlashbackAudioManager {
 
     private static final List<PlayingAudioInstance> instances = new ArrayList<>();
     private static boolean handling = false;
+    /** Seconds the sound is away from the tick the keyframes were read at: a cut may be drawn a moment off the clock. */
+    private static float shift = 0.0f;
+
+    public static void setShift(float seconds) {
+        shift = seconds;
+    }
 
     public static void startHandling() {
         if (handling) {
@@ -87,12 +93,14 @@ public class FlashbackAudioManager {
             return;
         }
 
+        seconds = Math.max(0.0f, seconds + shift * speed);
         PlayingAudioInstance instance = findMatchingInstance(audioBuffer, startTick, seconds);
         if (instance == null) {
             instance = new PlayingAudioInstance(audioBuffer);
             instances.add(instance);
         }
 
+        float offset = seconds;
         float clampedSpeed = Math.max(0.1f, Math.min(10f, speed));
         boolean updateSpeed = instance.speed != clampedSpeed;
         instance.startTick = startTick;
@@ -130,7 +138,7 @@ public class FlashbackAudioManager {
                     }
                 }
 
-                AL10.alSourcef(channel.source, AL11.AL_SEC_OFFSET, seconds);
+                AL10.alSourcef(channel.source, AL11.AL_SEC_OFFSET, offset);
 
                 channel.play();
             });
@@ -143,8 +151,8 @@ public class FlashbackAudioManager {
                 }
 
                 float secOffset = AL10.alGetSourcef(channel.source, AL11.AL_SEC_OFFSET);
-                if (Math.abs(secOffset - seconds) > 0.05f) {
-                    AL10.alSourcef(channel.source, AL11.AL_SEC_OFFSET, seconds);
+                if (Math.abs(secOffset - offset) > 0.05f) {
+                    AL10.alSourcef(channel.source, AL11.AL_SEC_OFFSET, offset);
                 }
             });
         }
