@@ -782,6 +782,11 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
         GameType gameType = GameType.byId(registryFriendlyByteBuf.readVarInt());
 
         Entity existing = this.localPlayerId == -1 ? null : this.getEntityOrPending(this.localPlayerId);
+        if (existing != null && !existing.getUUID().equals(uuid)) {
+            // In a project the recording before this one can be made by somebody else, handleLogin kept that player
+            existing.discard();
+            existing = null;
+        }
         if (existing == null) {
             this.spawnPlayer(addEntityPacket, gameProfile, gameType);
         } else {
