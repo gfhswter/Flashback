@@ -25,6 +25,8 @@ public final class LiveCuts {
     private static final Queue<Integer> SENT = new ConcurrentLinkedQueue<>();
     private static volatile int shown = -1;
     private static Object viewer;
+    /** On a slow computer the world comes many ticks late: the old shot stays until then, for two seconds at most. */
+    public static final int MOST_BEHIND = 40;
 
     private LiveCuts() {
     }
@@ -53,9 +55,12 @@ public final class LiveCuts {
         if (server.replayPaused || Flashback.EXPORT_JOB != null || world < 0 || editorState == null) {
             return tick;
         }
-        if (Math.abs(world - tick) > 2) {
+        if (world > tick + 2) {
             // A jump over something trimmed away: the world is there already, the clock is not
             return world == server.getReplayTick() ? world : tick;
+        }
+        if (world < tick - MOST_BEHIND) {
+            return tick;
         }
         int from = Math.min(world, (int) Math.floor(tick)) + 1, to = Math.max(world, (int) Math.floor(tick));
         if (from > to) {

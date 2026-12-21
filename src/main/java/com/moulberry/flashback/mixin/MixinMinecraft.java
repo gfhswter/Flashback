@@ -411,7 +411,7 @@ public abstract class MixinMinecraft extends ReentrantBlockableEventLoop<Runnabl
                 com.moulberry.flashback.visuals.SpectateCamera.setHiddenInMainView(null);
                 double clockTick = replayServer.getPartialReplayTick();
                 double keyframeTick = com.moulberry.flashback.playback.LiveCuts.keyframeTick(replayServer, editorState, clockTick);
-                FlashbackAudioManager.setShift(Math.abs(clockTick - keyframeTick) <= 2 ? (float) ((clockTick - keyframeTick) / 20.0) : 0.0f);
+                FlashbackAudioManager.setShift(clockTick - keyframeTick >= -2 && clockTick - keyframeTick <= com.moulberry.flashback.playback.LiveCuts.MOST_BEHIND + 1 ? (float) ((clockTick - keyframeTick) / 20.0) : 0.0f);
                 editorState.applyKeyframes(new MinecraftKeyframeHandler((Minecraft) (Object) this, DualCamera.isActive()), (float) keyframeTick);
             } finally {
                 if (!paused) {
