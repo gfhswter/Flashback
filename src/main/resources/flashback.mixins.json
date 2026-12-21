@@ -34,6 +34,7 @@
     "terrain.AccessorLevelRenderer",
     "terrain.AccessorSectionOcclusionGraph",
     "terrain.AccessorViewArea",
+    "terrain.MixinCameraEnvironment",
     "terrain.MixinLevelExtractorTerrain",
     "terrain.MixinLevelRendererTerrain",
     "terrain.MixinSectionOcclusionGraph",
