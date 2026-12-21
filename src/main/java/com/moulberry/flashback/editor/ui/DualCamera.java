@@ -17,6 +17,7 @@ import com.moulberry.flashback.keyframe.handler.KeyframeHandler;
 import com.moulberry.flashback.playback.ReplayServer;
 import com.moulberry.flashback.state.EditorState;
 import com.moulberry.flashback.state.EditorStateManager;
+import com.moulberry.flashback.visuals.FilmTerrain;
 import com.moulberry.flashback.visuals.ReplayVisuals;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -53,6 +54,9 @@ public class DualCamera {
     private static RenderTarget renderTarget = null;
     private static boolean renderTargetValid = false;
     private static boolean renderingSecondary = false;
+    /** The last picture stays while the terrain of the next one is not built yet, so long at most. */
+    private static final long MOST_HELD_NANOS = 1_500_000_000L;
+    private static long heldSince = 0L;
 
     // Last captured render camera state
     private static final RenderCameraCapture capture = new RenderCameraCapture();
@@ -168,6 +172,14 @@ public class DualCamera {
             return;
         }
 
+        ReplayServer replayServer = Flashback.getReplayServer();
+        if (!replayServer.replayPaused && !FilmTerrain.isWorldThere(minecraft, capture.position.x, capture.position.z)) {
+            // The world is only loaded around the free camera. From too far away the film would play in an empty sky
+            player.snapTo(capture.position.x, capture.position.y, capture.position.z, player.getYRot(), player.getXRot());
+            player.getInterpolation().cancel();
+            player.setDeltaMovement(Vec3.ZERO);
+        }
+
         RenderTarget freeMain = minecraft.gameRenderer.mainRenderTarget();
         RenderTarget freeOutline = minecraft.levelRenderer.entityOutlineTarget;
 
@@ -195,6 +207,12 @@ public class DualCamera {
         boolean shakeSplit = visuals.cameraShakeSplitParams;
         float shakeXF = visuals.cameraShakeXFrequency, shakeXA = visuals.cameraShakeXAmplitude;
         float shakeYF = visuals.cameraShakeYFrequency, shakeYA = visuals.cameraShakeYAmplitude;
+
+        boolean hadPicture = renderTarget != null && renderTarget.width == width && renderTarget.height == height;
+        if (!FilmTerrain.enter(minecraft)) {
+            renderTargetValid = hadPicture;
+            return;
+        }
 
         renderingSecondary = true;
         try {
@@ -224,14 +242,23 @@ public class DualCamera {
             RenderSystem.executePendingTasks();
             minecraft.gameRenderer.render(deltaTracker, true);
 
-            renderTarget = FramebufferUtils.resizeOrCreateFramebuffer(renderTarget, width, height, false);
-            FramebufferUtils.copyOpaque(previewMain.getColorTextureView(), renderTarget);
+            long now = System.nanoTime();
+            if (FilmTerrain.isComplete() || !hadPicture || heldSince > 0L && now - heldSince > MOST_HELD_NANOS) {
+                renderTarget = FramebufferUtils.resizeOrCreateFramebuffer(renderTarget, width, height, false);
+                FramebufferUtils.copyOpaque(previewMain.getColorTextureView(), renderTarget);
+                if (FilmTerrain.isComplete()) {
+                    heldSince = 0L;
+                }
+            } else if (heldSince <= 0L) {
+                heldSince = now;
+            }
             renderTargetValid = true;
         } catch (Throwable t) {
             Flashback.LOGGER.error("Dual camera: failed to render the render camera view, turning live preview off", t);
             livePreview = false;
         } finally {
             renderingSecondary = false;
+            FilmTerrain.leave(minecraft);
             minecraft.gameRenderer.mainRenderTarget = freeMain;
             minecraft.levelRenderer.entityOutlineTarget = freeOutline;
             window.flashback$setPreviewSize(-1, -1);

@@ -134,6 +134,8 @@ public class ReplayServer extends IntegratedServer {
     public volatile boolean replayPaused = true;
     public AtomicBoolean forceApplyKeyframes = new AtomicBoolean(false);
     public AtomicBoolean sendFinishedServerTick = new AtomicBoolean(false);
+    /** Asked before this tick began. Asked in the middle of it, the answer would come with the world of the tick before. */
+    private boolean finishThisTick = false;
     /** Moving several ticks at once, including the tick it lands on (which fastForwarding doesn't cover). */
     public volatile boolean jumping = false;
     private volatile float desiredTickRate = 20.0f;
@@ -1216,6 +1218,7 @@ public class ReplayServer extends IntegratedServer {
         // Update current tick
         boolean normalPlayback = false;
         boolean quietly = false;
+        this.finishThisTick |= this.sendFinishedServerTick.getAndSet(false);
         if (this.jumpToTick >= 0) {
             this.targetTick = this.jumpToTick;
             this.jumpToTick = -1;
@@ -1276,6 +1279,7 @@ public class ReplayServer extends IntegratedServer {
         long sampleUntil = System.nanoTime() + com.moulberry.flashback.overdub.OverdubGhosts.SAMPLE_BUDGET_NANOS;
         while (com.moulberry.flashback.overdub.OverdubGhosts.keepSampling(this) && System.nanoTime() < sampleUntil) {
             com.moulberry.flashback.overdub.OverdubGhosts.drive(this);
+            this.finishThisTick |= this.sendFinishedServerTick.getAndSet(false);
             if (this.jumpToTick < 0) break;
             this.targetTick = this.jumpToTick;
             this.jumpToTick = -1;
@@ -1376,7 +1380,8 @@ public class ReplayServer extends IntegratedServer {
         tickResourcePacks(editorState);
         this.overdubPlayback.sendAnimationUpdates();
 
-        if (!this.holdFinishedServerTick && this.sendFinishedServerTick.compareAndExchange(true, false)) {
+        if (!this.holdFinishedServerTick && this.finishThisTick) {
+            this.finishThisTick = false;
             for (ReplayPlayer replayViewer : this.replayViewers) {
                 ServerPlayNetworking.send(replayViewer, FinishedServerTick.INSTANCE);
             }
