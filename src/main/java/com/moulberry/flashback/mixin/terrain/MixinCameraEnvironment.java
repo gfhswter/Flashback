@@ -28,7 +28,11 @@ public abstract class MixinCameraEnvironment {
 
     /** Further in one frame than a camera moves in a shot: a cut. */
     @Unique private static final double CUT_DISTANCE = 2.0;
-    /** A time of day further than this from the frame before was set, not passing. */
+    /**
+     * A time of day further than this from the frame before, and much further than it went in the frames before, was
+     * set, not passing. In a timelapse the day goes on by about the same step in every tick: that is passing, and the
+     * sky fades between the ticks as usual.
+     */
     @Unique private static final long TIME_JUMP = 100;
 
     @Shadow private Level level;
@@ -39,6 +43,7 @@ public abstract class MixinCameraEnvironment {
     @Unique private Level flashback$lastLevel;
     @Unique private long flashback$lastTime;
     @Unique private int flashback$lastSegment;
+    @Unique private double flashback$recentTimeStep;
 
     @Inject(method = "update", at = @At("TAIL"))
     private void update(DeltaTracker deltaTracker, CallbackInfo ci) {
@@ -50,9 +55,13 @@ public abstract class MixinCameraEnvironment {
         long time = editorState == null ? -1 : editorState.replayVisuals.overrideTimeOfDay;
         ReplayServer replayServer = Flashback.getReplayServer();
         int segment = replayServer == null ? -1 : replayServer.getSegmentShownAt(replayServer.getReplayTick());
+        long timeStep = Math.abs(time - this.flashback$lastTime) % 24000;
+        timeStep = Math.min(timeStep, 24000 - timeStep);
+        boolean timeSet = timeStep > TIME_JUMP && timeStep > 2 * this.flashback$recentTimeStep;
+        this.flashback$recentTimeStep = Math.max(timeStep, this.flashback$recentTimeStep * 0.95);
         boolean jumped = this.flashback$lastPosition != null && (this.level != this.flashback$lastLevel
             || this.position.distanceToSqr(this.flashback$lastPosition) > CUT_DISTANCE * CUT_DISTANCE
-            || Math.abs(time - this.flashback$lastTime) > TIME_JUMP || segment != this.flashback$lastSegment);
+            || timeSet || segment != this.flashback$lastSegment);
         this.flashback$lastPosition = this.position;
         this.flashback$lastLevel = this.level;
         this.flashback$lastTime = time;
@@ -60,6 +69,7 @@ public abstract class MixinCameraEnvironment {
         if (jumped) {
             this.attributeProbe.reset();
             this.attributeProbe.tick(this.level, this.position);
+            com.moulberry.flashback.visuals.FilmTerrain.cut();
         }
     }
 }

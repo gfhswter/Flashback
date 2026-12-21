@@ -44,6 +44,8 @@ public final class FilmTerrain {
     private static final int BUILT_AT_ONCE = 24;
     private static final long LIVE_NANOS = 60_000_000L;
     private static final long EXPORT_NANOS = 10_000_000_000L;
+    private static final long LIGHT_QUIET_NANOS = 300_000_000L;
+    private static final long LIGHT_MAX_NANOS = 1_500_000_000L;
 
     private record View(ViewArea area, SectionOcclusionGraph graph, ObjectArrayList<SectionRenderDispatcher.RenderSection> visible,
                         ObjectArrayList<SectionRenderDispatcher.RenderSection> nearby, SectionUpdateTracker tracker,
@@ -57,8 +59,43 @@ public final class FilmTerrain {
     private static ClientLevel level = null;
     private static boolean inFilm = false;
     private static boolean complete = true;
+    private static boolean cut = false;
 
     private FilmTerrain() {
+    }
+
+    /** The camera of this frame jumped: a cut, perhaps to another recording. */
+    public static void cut() {
+        cut = true;
+    }
+
+    /**
+     * The light of a recording reaches the client from the light thread of the server, a few hundred milliseconds
+     * after the chunks it belongs to. Live that is a blink. In a video the first frames of the shot were drawn with the
+     * light the client worked out itself, and then the terrain changed. The first frame after a cut takes in what
+     * comes until nothing more comes for a while.
+     */
+    private static void waitForLight(Minecraft minecraft) {
+        ClientLevel startLevel = minecraft.level;
+        long start = System.nanoTime();
+        long lastLight = start;
+        while (System.nanoTime() - start < LIGHT_MAX_NANOS && minecraft.level == startLevel) {
+            int before = startLevel.lightUpdateQueue.size();
+            minecraft.packetProcessor().processQueuedPackets();
+            if (minecraft.level != startLevel) {
+                return;
+            }
+            if (startLevel.lightUpdateQueue.size() > before) {
+                lastLight = System.nanoTime();
+            }
+            while (!startLevel.lightUpdateQueue.isEmpty() && System.nanoTime() - start < LIGHT_MAX_NANOS) {
+                startLevel.update();
+            }
+            if (System.nanoTime() - lastLight > LIGHT_QUIET_NANOS) {
+                return;
+            }
+            LockSupport.parkNanos("waiting for the light of the recording", 2_000_000L);
+        }
     }
 
     /** Whether everything in the last film frame was there. */
@@ -195,6 +232,10 @@ public final class FilmTerrain {
         if (minecraft.levelRenderer.sectionRenderDispatcher() == null || minecraft.levelRenderer.viewArea() == null
                 || camera == null || camera.cullFrustum == null || camera.isFrustumCaptured) {
             return;
+        }
+        if (export && cut) {
+            cut = false;
+            waitForLight(minecraft);
         }
         long until = System.nanoTime() + (export ? EXPORT_NANOS : LIVE_NANOS);
         boolean done;
