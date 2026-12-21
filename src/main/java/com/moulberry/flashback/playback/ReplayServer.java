@@ -1544,6 +1544,11 @@ public class ReplayServer extends IntegratedServer {
             }
         }
 
+        // Whoever is in the shot of this tick goes to the client in this tick, not in the next one
+        if (tickChanged && !this.fastForwarding) {
+            ViewerLead.apply(this, this.getEditorState(), this.targetTick);
+        }
+
         // Tick underlying server
         this.buildEdits.setTicking(true, this.hasNonSpectatorReplayViewer);
         try {
