@@ -11,20 +11,32 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.function.Function;
 
-/** Asks for the name of a new group, or a new name for one. */
+/** Asks for one line of text: the name of a group or a TikTok, or what is in a version of a TikTok. */
 public class GroupNameScreen extends Screen {
 
     private final Screen returnTo;
     private final String initial;
     /** Gets the typed name; returns null when it was accepted, else the reason it was not. */
     private final Function<String, Component> onDone;
+    private final String labelKey;
+    private final int maxLength;
+    private final boolean mayBeEmpty;
     private EditBox nameBox;
     private Button doneButton;
     @Nullable
     private Component error;
 
     public GroupNameScreen(Screen returnTo, Component title, String initial, Function<String, Component> onDone) {
+        this(returnTo, title, initial, onDone, "flashback.project_hub.groups.name", ReplayGroups.MAX_NAME_LENGTH, false);
+    }
+
+    /** {@code mayBeEmpty}: not a name but a description, which is fine to leave out. */
+    public GroupNameScreen(Screen returnTo, Component title, String initial, Function<String, Component> onDone,
+                           String labelKey, int maxLength, boolean mayBeEmpty) {
         super(title);
+        this.labelKey = labelKey;
+        this.maxLength = maxLength;
+        this.mayBeEmpty = mayBeEmpty;
         this.returnTo = returnTo;
         this.initial = initial;
         this.onDone = onDone;
@@ -36,15 +48,15 @@ public class GroupNameScreen extends Screen {
         int y = this.height / 2 - 30;
         boolean first = this.nameBox == null;
         String value = first ? this.initial : this.nameBox.getValue();
-        this.nameBox = new EditBox(this.font, x, y, 204, 20, Component.translatable("flashback.project_hub.groups.name"));
-        this.nameBox.setMaxLength(ReplayGroups.MAX_NAME_LENGTH);
+        this.nameBox = new EditBox(this.font, (this.width - this.boxWidth()) / 2, y, this.boxWidth(), 20, Component.translatable(this.labelKey));
+        this.nameBox.setMaxLength(this.maxLength);
         this.nameBox.setValue(value);
         if (first) {
             // Typing right away replaces the name
             this.nameBox.moveCursorToEnd(false);
             this.nameBox.setHighlightPos(0);
         }
-        this.nameBox.setHint(Component.translatable("flashback.project_hub.groups.name_hint"));
+        this.nameBox.setHint(Component.translatable(this.labelKey));
         this.nameBox.setResponder(text -> {
             this.error = null;
             this.updateDone();
@@ -59,14 +71,25 @@ public class GroupNameScreen extends Screen {
         this.setInitialFocus(this.nameBox);
     }
 
+    /** Room for the whole text when it can be a long one. */
+    private int boxWidth() {
+        return this.maxLength > ReplayGroups.MAX_NAME_LENGTH ? Math.min(360, this.width - 20) : 204;
+    }
+
+    /** What was typed, null when it can't be accepted. */
+    @Nullable
+    private String value() {
+        return this.mayBeEmpty ? this.nameBox.getValue().trim() : ReplayGroups.cleanName(this.nameBox.getValue());
+    }
+
     private void updateDone() {
         if (this.doneButton != null) {
-            this.doneButton.active = ReplayGroups.cleanName(this.nameBox.getValue()) != null;
+            this.doneButton.active = this.value() != null;
         }
     }
 
     private void accept() {
-        String name = ReplayGroups.cleanName(this.nameBox.getValue());
+        String name = this.value();
         if (name == null) {
             return;
         }

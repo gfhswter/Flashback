@@ -8,6 +8,7 @@ import com.moulberry.flashback.project.ProjectTimeline;
 import com.moulberry.flashback.convert.ReplayConversion;
 import com.moulberry.flashback.project.ItemTags;
 import com.moulberry.flashback.project.ReplayProject;
+import com.moulberry.flashback.project.TikToks;
 import com.moulberry.flashback.screen.ReplaySummary;
 import com.moulberry.flashback.screen.select_replay.PendingSelectionEntry;
 import com.moulberry.flashback.screen.select_replay.ReplaySelectionList;
@@ -66,6 +67,10 @@ public class ProjectEditScreen extends Screen {
     private final boolean isNew;
     private final LinkedHashMap<String, LinkedHashSet<String>> currentNamespaces;
     private final List<ReplaySummary> startWith;
+    /** The TikTok this project is a version of. The name follows from it, so its field takes the version's note instead. */
+    @Nullable
+    private final TikToks.TikTok tiktok;
+    private final String note;
 
     private final List<Item> items = new ArrayList<>();
     private List<HubEntry> recordings = List.of();
@@ -95,8 +100,11 @@ public class ProjectEditScreen extends Screen {
     /** A row of the project that is being dragged to another place, -1 when none is. */
     private int draggedRow = -1;
 
-    private ProjectEditScreen(ProjectHubScreen hub, ReplayProject project, boolean isNew, List<ReplaySummary> startWith) {
-        super(Component.translatable(isNew ? "flashback.project.edit.new_title" : "flashback.project.edit.title"));
+    private ProjectEditScreen(ProjectHubScreen hub, ReplayProject project, boolean isNew, List<ReplaySummary> startWith,
+                              Component title, @Nullable TikToks.TikTok tiktok, String note) {
+        super(title);
+        this.tiktok = tiktok;
+        this.note = note;
         this.hub = hub;
         this.project = project;
         this.isNew = isNew;
@@ -104,12 +112,25 @@ public class ProjectEditScreen extends Screen {
         this.currentNamespaces = RegistryMetaHelper.calculateNamespacesForRegistries();
     }
 
-    public static ProjectEditScreen create(ProjectHubScreen hub, List<ReplaySummary> startWith) {
-        return new ProjectEditScreen(hub, ReplayProject.create(I18n.get("flashback.project.default_name")), true, startWith);
+    /** {@code project} may be a version of a TikTok: it is edited as one then. */
+    public static ProjectEditScreen edit(ProjectHubScreen hub, ReplayProject project) {
+        TikToks.TikTok tiktok = hub.tiktoks().of(project.uuid);
+        if (tiktok != null) {
+            return editVersion(hub, project, tiktok, tiktok.version(project.uuid));
+        }
+        return new ProjectEditScreen(hub, project, false, List.of(), Component.translatable("flashback.project.edit.title"), null, "");
     }
 
-    public static ProjectEditScreen edit(ProjectHubScreen hub, ReplayProject project) {
-        return new ProjectEditScreen(hub, project, false, List.of());
+    static ProjectEditScreen editVersion(ProjectHubScreen hub, ReplayProject project, TikToks.TikTok tiktok, TikToks.Version version) {
+        return new ProjectEditScreen(hub, project, false, List.of(),
+            Component.translatable("flashback.tiktok.edit_title", tiktok.name(), version.number()), tiktok, version.note());
+    }
+
+    /** The next version of a TikTok. It only becomes one when it is saved. */
+    static ProjectEditScreen createVersion(ProjectHubScreen hub, TikToks.TikTok tiktok, List<ReplaySummary> startWith) {
+        int number = tiktok.nextNumber();
+        return new ProjectEditScreen(hub, ReplayProject.create(TikTokScreen.projectName(tiktok, number)), true, startWith,
+            Component.translatable("flashback.tiktok.edit_title", tiktok.name(), number), tiktok, "");
     }
 
     // ---- What projects and recordings have in common ----
@@ -177,12 +198,12 @@ public class ProjectEditScreen extends Screen {
 
         int fieldY = 24;
         EditBox previousName = this.nameBox;
-        this.nameBox = new EditBox(this.font, this.margin + 6, fieldY + 5, this.columnWidth - 12, 10, previousName, Component.translatable("flashback.project.edit.name"));
+        this.nameBox = new EditBox(this.font, this.margin + 6, fieldY + 5, this.columnWidth - 12, 10, previousName, Component.translatable(this.nameKey()));
         this.nameBox.setBordered(false);
         this.nameBox.setTextColor(HubStyle.TEXT);
-        this.nameBox.setMaxLength(ReplayProject.MAX_NAME_LENGTH);
+        this.nameBox.setMaxLength(this.tiktok != null ? TikToks.MAX_NOTE_LENGTH : ReplayProject.MAX_NAME_LENGTH);
         if (previousName == null) {
-            this.nameBox.setValue(this.project.name);
+            this.nameBox.setValue(this.tiktok != null ? this.note : this.project.name);
             if (this.isNew) {
                 // Typing right away replaces the suggested name
                 this.nameBox.moveCursorToEnd(false);
@@ -212,6 +233,10 @@ public class ProjectEditScreen extends Screen {
 
         this.updateFound();
         this.updateButtons();
+    }
+
+    private String nameKey() {
+        return this.tiktok != null ? "flashback.tiktok.note" : "flashback.project.edit.name";
     }
 
     @Override
@@ -366,7 +391,7 @@ public class ProjectEditScreen extends Screen {
 
     private void updateButtons() {
         // A project may be saved empty, like a new folder: recordings can be dragged onto it later
-        boolean valid = !this.loading && !this.nameBox.getValue().isBlank();
+        boolean valid = !this.loading && (this.tiktok != null || !this.nameBox.getValue().isBlank());
         this.saveButton.active = valid;
         this.saveAndOpenButton.active = valid && !this.items.isEmpty() && this.items.stream().allMatch(item -> item.summary() != null && item.summary().canOpen());
         this.clampScroll();
@@ -466,7 +491,7 @@ public class ProjectEditScreen extends Screen {
         List<ReplayProject.Recording> before = List.copyOf(this.project.recordings);
         String nameBefore = this.project.name;
         try {
-            this.project.name = this.nameBox.getValue().trim();
+            if (this.tiktok == null) this.project.name = this.nameBox.getValue().trim();
             this.project.modified = System.currentTimeMillis();
             this.project.recordings.clear();
             this.items.forEach(item -> this.project.recordings.add(item.recording()));
@@ -483,6 +508,9 @@ public class ProjectEditScreen extends Screen {
                 Component.translatable("flashback.project.edit.save_failed"), Component.literal(e.toString()));
             this.minecraft.gui.setScreen(this);
             return;
+        }
+        if (this.tiktok != null) {
+            this.hub.saveVersion(this.tiktok.id, this.project.uuid, this.nameBox.getValue());
         }
         this.hub.selectProject(this.project.uuid);
         if (open) {
@@ -600,7 +628,7 @@ public class ProjectEditScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         graphics.text(this.font, this.title.copy().withStyle(ChatFormatting.BOLD), this.margin, 9, HubStyle.TEXT, false);
-        HubStyle.searchField(graphics, this.font, this.nameBox, "flashback.project.edit.name", this.margin, 24, this.columnWidth);
+        HubStyle.searchField(graphics, this.font, this.nameBox, this.nameKey(), this.margin, 24, this.columnWidth);
         HubStyle.searchField(graphics, this.font, this.searchBox, "flashback.project.edit.search", this.rightX, 24, this.columnWidth);
 
         int ticks = this.items.stream().mapToInt(item -> item.recording().playedTicks()).sum();

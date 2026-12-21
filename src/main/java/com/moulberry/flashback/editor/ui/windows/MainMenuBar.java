@@ -5,6 +5,7 @@ import com.moulberry.flashback.configuration.FlashbackConfigV1;
 import com.moulberry.flashback.exporting.ExportJobQueue;
 import com.moulberry.flashback.playback.ReplayServer;
 import com.moulberry.flashback.project.ReplayProject;
+import com.moulberry.flashback.project.TikToks;
 import com.moulberry.flashback.screen.project_hub.ProjectEditScreen;
 import com.moulberry.flashback.screen.project_hub.ProjectHubScreen;
 import imgui.moulberry90.ImGui;
@@ -54,7 +55,12 @@ public class MainMenuBar {
 
     private static String projectLabel(Path file) {
         ReplayProject project = readProject(file);
-        return project == null ? file.toString() : I18n.get("flashback.project.menu.recent", project.name);
+        if (project == null) {
+            return file.toString();
+        }
+        TikToks.TikTok tiktok = TikToks.load().of(project.uuid);
+        return tiktok == null ? I18n.get("flashback.project.menu.recent", project.name)
+            : I18n.get("flashback.tiktok.project_name", tiktok.name(), tiktok.version(project.uuid).number());
     }
 
     /** The project that is open now, null when it is a single recording. */
@@ -129,7 +135,10 @@ public class MainMenuBar {
             }
             if (ImGui.menuItem(I18n.get("flashback.exit_replay") + "##ExitReplay")) {
                 exitReplay();
-                Minecraft.getInstance().gui.setScreen(new ProjectHubScreen(new TitleScreen()));
+                ProjectHubScreen hub = new ProjectHubScreen(new TitleScreen());
+                // Back to the version that was open
+                if (project != null) hub.selectProject(project.uuid);
+                Minecraft.getInstance().gui.setScreen(hub);
             }
             ImGui.endMenu();
         }

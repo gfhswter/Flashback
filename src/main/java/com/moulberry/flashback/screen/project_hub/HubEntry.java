@@ -1,22 +1,33 @@
 package com.moulberry.flashback.screen.project_hub;
 
+import com.moulberry.flashback.Flashback;
+import com.moulberry.flashback.project.ItemTags;
+import com.moulberry.flashback.project.ProjectCopies;
 import com.moulberry.flashback.project.ReplayProject;
+import com.moulberry.flashback.project.TikToks;
 import com.moulberry.flashback.screen.ReplaySummary;
 import com.moulberry.flashback.screen.select_replay.PendingSelectionEntry;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
-/** One card: a project, a recording, a folder of recordings, or a recording at its place inside a project. */
+/** One card: a TikTok with its versions, a project, a recording, a folder of recordings, or a recording at its place inside a project. */
 final class HubEntry {
     private static final String SLOT = "slot:";
+    /** What a recording is called when nobody gave it a name. */
+    private static final Pattern UNNAMED = Pattern.compile("\\d{4}-\\d{2}-\\d{2}T.*");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy  HH:mm").withZone(ZoneId.systemDefault());
 
     final String key;
@@ -28,6 +39,9 @@ final class HubEntry {
     @Nullable final ReplaySummary summary;
     @Nullable final Path folder;
     @Nullable final ProjectInfo project;
+    @Nullable final TikToks.TikTok tiktok;
+    /** The project whose picture the card of a TikTok shows: its newest version that has one. */
+    @Nullable private final HubEntry cover;
     /** A recording of a project whose file is gone. */
     final boolean missing;
     /** Set by the screen that shows the card, from {@link com.moulberry.flashback.project.ItemTags}. */
@@ -37,6 +51,12 @@ final class HubEntry {
 
     private HubEntry(String key, String title, String detail, @Nullable String duration, String searchText,
                      @Nullable ReplaySummary summary, @Nullable Path folder, @Nullable ProjectInfo project) {
+        this(key, title, detail, duration, searchText, summary, folder, project, null, null);
+    }
+
+    private HubEntry(String key, String title, String detail, @Nullable String duration, String searchText,
+                     @Nullable ReplaySummary summary, @Nullable Path folder, @Nullable ProjectInfo project,
+                     @Nullable TikToks.TikTok tiktok, @Nullable HubEntry cover) {
         this.key = key;
         this.title = title;
         this.detail = detail;
@@ -45,13 +65,28 @@ final class HubEntry {
         this.summary = summary;
         this.folder = folder;
         this.project = project;
-        this.missing = summary == null && folder == null && project == null;
+        this.tiktok = tiktok;
+        this.cover = cover;
+        this.missing = summary == null && folder == null && project == null && tiktok == null;
     }
 
-    /** A project with what is known of its recordings; {@code null} in the list for one that is missing. */
-    record ProjectInfo(ReplayProject project, List<ReplaySummary> summaries, @Nullable Component problem) {
+    /**
+     * A project with what is known of its recordings; {@code null} in the list for one that is missing.
+     * {@code picture}: the project's own one, null when it has none.
+     */
+    record ProjectInfo(ReplayProject project, List<ReplaySummary> summaries, @Nullable Component problem, byte @Nullable [] picture) {
+        /** Reads the disk. */
         static ProjectInfo of(ReplayProject project, List<ReplaySummary> summaries) {
-            return new ProjectInfo(project, summaries, findProblem(project, summaries));
+            byte[] picture = null;
+            Path file = project.folder().resolve(ProjectCopies.ICON_FILE_NAME);
+            if (Files.isRegularFile(file)) {
+                try {
+                    picture = Files.readAllBytes(file);
+                } catch (IOException e) {
+                    Flashback.LOGGER.warn("Unable to read the picture of project {}", project.uuid, e);
+                }
+            }
+            return new ProjectInfo(project, summaries, findProblem(project, summaries), picture);
         }
 
         /** Nothing in it yet: not broken, only nothing to play. */
@@ -117,6 +152,33 @@ final class HubEntry {
             search.toString(), null, null, info);
     }
 
+    /** {@code projects}: every project that was read. The card is also found by what is in its versions. */
+    static HubEntry of(TikToks.TikTok tiktok, Map<UUID, HubEntry> projects) {
+        StringBuilder search = new StringBuilder(tiktok.name());
+        HubEntry cover = null;
+        String duration = null;
+        for (TikToks.Version version : tiktok.versions()) {
+            search.append(' ').append(version.note());
+            HubEntry project = projects.get(version.project());
+            if (project != null) {
+                search.append(' ').append(project.searchText);
+                if (duration == null) duration = project.duration;
+                if (cover == null && project.iconBytes() != null) cover = project;
+            }
+        }
+        return new HubEntry("tiktok:" + tiktok.id, tiktok.name(), I18n.get("flashback.tiktok.version_count", tiktok.versions().size()),
+            duration, search.toString(), null, null, null, tiktok, cover);
+    }
+
+    /** What a shot is called: the name of its file for a recording that still has only its date. */
+    String shotName() {
+        if (this.summary != null && UNNAMED.matcher(this.title).matches()) {
+            String file = this.summary.getPath().getFileName().toString();
+            return file.toLowerCase(Locale.ROOT).endsWith(".zip") ? file.substring(0, file.length() - 4) : file;
+        }
+        return this.title;
+    }
+
     /** The recording at a place of a project, as a card inside that project. {@code summary} null: the file is gone. */
     static HubEntry ofSlot(ReplayProject project, int index, @Nullable ReplaySummary summary) {
         ReplayProject.Recording recording = project.recordings.get(index);
@@ -135,9 +197,12 @@ final class HubEntry {
         return this.key.startsWith(SLOT) ? Integer.parseInt(this.key.substring(this.key.lastIndexOf(':') + 1)) : -1;
     }
 
-    /** What the groups and tags store for a card, null for a folder: those can't be in a group. */
+    /** What the groups and tags store for a card, null for a folder: those can't be in a group. A TikTok only has tags. */
     @Nullable
     String groupKey() {
+        if (this.tiktok != null) {
+            return ItemTags.key("tiktok", this.tiktok.id.toString());
+        }
         if (this.project != null) {
             return ReplayGroups.projectKey(this.project.project().uuid);
         }
@@ -208,10 +273,16 @@ final class HubEntry {
     }
 
     byte @Nullable [] iconBytes() {
+        if (this.cover != null) {
+            return this.cover.iconBytes();
+        }
         if (this.summary != null) {
             return this.summary.getIconBytes();
         }
         if (this.project != null) {
+            if (this.project.picture() != null) {
+                return this.project.picture();
+            }
             for (ReplaySummary recording : this.project.summaries()) {
                 if (recording != null && recording.getIconBytes() != null) {
                     return recording.getIconBytes();

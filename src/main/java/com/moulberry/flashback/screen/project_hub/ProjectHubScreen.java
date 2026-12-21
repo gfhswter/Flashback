@@ -8,6 +8,7 @@ import com.moulberry.flashback.convert.ReplayConversion;
 import com.moulberry.flashback.project.ItemTags;
 import com.moulberry.flashback.project.ProjectEdits;
 import com.moulberry.flashback.project.ReplayProject;
+import com.moulberry.flashback.project.TikToks;
 import com.moulberry.flashback.screen.EditReplayScreen;
 import com.moulberry.flashback.screen.ReplaySummary;
 import com.moulberry.flashback.screen.select_replay.NaturalOrderComparator;
@@ -53,15 +54,21 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * The start of Flashback: projects and recordings as cards, with search, tags and groups that hold both.
+ * The start of Flashback: the TikToks as cards, each with its versions inside ({@link TikTokScreen}). Under them, in
+ * two folding rows, what belongs to no TikTok yet and what was put aside to be checked. The other tab lists the
+ * recordings, with groups.
  * <p>
- * A project is shown like a folder: its recordings are inside it, and the list of everything leaves them out unless
- * asked to show them.
+ * A project in no TikTok is shown like a folder: its recordings are inside it.
  */
 public class ProjectHubScreen extends Screen {
-    private enum Tab { ALL, PROJECTS, RECORDINGS }
+    private enum Tab { TIKTOKS, RECORDINGS }
+
+    /** A row over cards: none, a group of recordings, what is in no TikTok, what was put aside. */
+    private enum Row { NONE, GROUP, LOOSE, REVIEW }
 
     private static final Identifier FOLDER_SPRITE = Flashback.createIdentifier("folder");
     private static final int GAP = 6;
@@ -75,14 +82,18 @@ public class ProjectHubScreen extends Screen {
     private static final int FILTER_ROW_HEIGHT = CHIP_HEIGHT + 4;
 
     /** Kept while the game runs: coming back from a replay lands where it was left. */
-    private static Tab lastTab = Tab.ALL;
-    /** Whether the recordings that are in a project are listed outside of it too. */
-    private static boolean showAssigned = false;
+    private static Tab lastTab = Tab.TIKTOKS;
+    /** Whether the list of recordings also has those that are in a project. */
+    private static boolean showAssigned = true;
+    private static final Pattern NUMBERED_NAME = Pattern.compile("(?i)tiktok (\\d{1,6})\\b.*");
 
     private final Screen lastScreen;
     private final LinkedHashMap<String, LinkedHashSet<String>> currentNamespaces;
     /** The project or recording to select once the lists are read. */
     @Nullable private String selectAfterLoad;
+    /** The TikTok to go into once the lists are read, and which of its versions. */
+    @Nullable private UUID reopenTikTok;
+    @Nullable private UUID reopenVersion;
 
     private Tab tab = lastTab;
     private List<HubEntry> recordings = List.of();
@@ -94,8 +105,11 @@ public class ProjectHubScreen extends Screen {
     /** Where each card of {@link #visible} is: x on screen, y inside the scrolled content. */
     private int[] cardX = new int[0];
     private int[] cardY = new int[0];
+    private int[] cardW = new int[0];
+    private int[] cardH = new int[0];
     private int contentHeight;
     private ReplayGroups groups = ReplayGroups.load();
+    private TikToks tiktoks = TikToks.load();
     private ItemTags tags = ItemTags.load();
     private HubQuery query = HubQuery.EMPTY;
     /** The project whose recordings are shown, like an opened folder. Null: the list of everything. */
@@ -122,6 +136,8 @@ public class ProjectHubScreen extends Screen {
     private List<HubEntry> dragged = List.of();
     private final double[] scrollByTab = new double[Tab.values().length];
     private boolean loading = true;
+    /** The lists were read at least once. */
+    private boolean loaded = false;
     private boolean loadFailed = false;
     private int loadGeneration = 0;
     private boolean needsReload = true;
@@ -135,7 +151,9 @@ public class ProjectHubScreen extends Screen {
     private EditBox searchBox;
     private final HubButton[] tabButtons = new HubButton[Tab.values().length];
     private HubButton openButton;
-    private HubButton newProjectButton;
+    private HubButton newTikTokButton;
+    private HubButton toTikTokButton;
+    private HubButton reviewButton;
     private HubButton groupButton;
     private HubButton tagButton;
     private HubButton leaveButton;
@@ -164,17 +182,25 @@ public class ProjectHubScreen extends Screen {
     private boolean compact;
     private boolean draggingScrollbar;
 
-    /** {@code header}: drawn as a group row; {@code group} null there means the cards in no group. */
-    private record Section(@Nullable String group, boolean header, int count, boolean collapsed, List<HubEntry> entries) {}
+    /** {@code group} is null for the cards in no group and for every row that is not a group. */
+    private record Section(Row row, @Nullable String group, int count, boolean collapsed, List<HubEntry> entries) {}
 
     /** {@code y} inside the scrolled content. */
-    private record GroupRow(@Nullable String group, int count, boolean collapsed, int y) {}
+    private record GroupRow(Row kind, @Nullable String group, int count, boolean collapsed, int y) {
+        String label() {
+            return switch (this.kind) {
+                case LOOSE -> I18n.get("flashback.tiktok.loose");
+                case REVIEW -> I18n.get("flashback.tiktok.review");
+                default -> this.group == null ? I18n.get("flashback.project_hub.groups.ungrouped") : this.group;
+            };
+        }
+    }
 
     /** {@code tag} null: the switch that also lists the recordings that are in projects. */
     private record Chip(@Nullable String tag, String label, int x, int width, boolean on) {}
 
-    /** Where dragged cards would go: into a project, or into a group ({@code group} null: out of their group). */
-    private record Drop(@Nullable HubEntry project, @Nullable String group) {}
+    /** Where dragged cards would go: into a TikTok or a project, or else under a row ({@code group} null: out of their group). */
+    private record Drop(@Nullable HubEntry card, Row row, @Nullable String group) {}
 
     public ProjectHubScreen(Screen lastScreen) {
         super(Component.translatable("flashback.project_hub.title"));
@@ -182,10 +208,175 @@ public class ProjectHubScreen extends Screen {
         this.currentNamespaces = RegistryMetaHelper.calculateNamespacesForRegistries();
     }
 
-    /** The project to select when this screen shows up again. */
+    /** The project to select when this screen shows up again. A version of a TikTok is shown in that TikTok. */
     public void selectProject(UUID uuid) {
-        this.selectAfterLoad = "project:" + uuid;
+        TikToks.TikTok tiktok = this.tiktoks.of(uuid);
+        if (tiktok != null) {
+            this.returnTo(tiktok.id, uuid);
+        } else {
+            this.selectAfterLoad = "project:" + uuid;
+        }
     }
+
+    // ---- TikToks ----
+
+    TikToks tiktoks() {
+        return this.tiktoks;
+    }
+
+    void saveTikToks() {
+        if (!this.tiktoks.trySave()) {
+            this.toast(Component.translatable("flashback.tiktok.save_failed"), null);
+        }
+    }
+
+    /** When this screen shows up again it reads the lists and goes on into that TikTok. */
+    void returnTo(UUID tiktok, @Nullable UUID version) {
+        this.reopenTikTok = tiktok;
+        this.reopenVersion = version;
+    }
+
+    /** Makes a project a version of a TikTok, or changes the note of one that already is. */
+    void saveVersion(UUID tiktok, UUID project, String note) {
+        // Read again: this can come long after the list was, from a copy that took its time
+        this.tiktoks = TikToks.load();
+        TikToks.TikTok target = this.tiktoks.get(tiktok);
+        if (target == null) {
+            return;
+        }
+        if (target.version(project) != null) {
+            this.tiktoks.setNote(project, note);
+        } else {
+            this.tiktoks.add(target, project, note);
+        }
+        this.saveTikToks();
+        if (this.minecraft != null && this.minecraft.gui.screen() == this) {
+            this.reload();
+        }
+    }
+
+    void openVersion(Screen from, HubEntry entry) {
+        this.openProject(from, entry);
+    }
+
+    void renameTikTok(Screen returnTo, TikToks.TikTok tiktok) {
+        this.minecraft.gui.setScreen(new GroupNameScreen(returnTo, Component.translatable("flashback.tiktok.rename_title"), tiktok.name(), name -> {
+            TikToks.TikTok other = this.tiktoks.byName(name);
+            if (other != null && other != tiktok) {
+                return Component.translatable("flashback.tiktok.exists");
+            }
+            this.tiktoks.rename(tiktok, name);
+            this.saveTikToks();
+            this.minecraft.gui.setScreen(returnTo);
+            return null;
+        }, "flashback.tiktok.name", ReplayGroups.MAX_NAME_LENGTH, false));
+    }
+
+    /** "TikTok 10" after "TikTok 9". */
+    private List<TikToks.TikTok> tiktoksByName() {
+        List<TikToks.TikTok> list = new ArrayList<>(this.tiktoks.all());
+        list.sort((a, b) -> NaturalOrderComparator.INSTANCE.compare(a.name(), b.name()));
+        return list;
+    }
+
+    private Map<UUID, HubEntry> projectsById() {
+        Map<UUID, HubEntry> byId = new HashMap<>();
+        for (HubEntry entry : this.projects) byId.put(entry.project.project().uuid, entry);
+        return byId;
+    }
+
+    private void enterTikTok(TikToks.TikTok tiktok, @Nullable UUID version) {
+        this.minecraft.gui.setScreen(new TikTokScreen(this, tiktok, this.projectsById(), version));
+    }
+
+    /** "TikTok 4" after "TikTok 3: …". */
+    private String nextTikTokName() {
+        int highest = 0;
+        for (TikToks.TikTok tiktok : this.tiktoks.all()) {
+            Matcher matcher = NUMBERED_NAME.matcher(tiktok.name());
+            if (matcher.matches()) highest = Math.max(highest, Integer.parseInt(matcher.group(1)));
+        }
+        return "TikTok " + (highest + 1);
+    }
+
+    /** What is selected becomes its first versions. */
+    private void newTikTok() {
+        List<HubEntry> chosen = this.loose(this.selectedEntries());
+        this.minecraft.gui.setScreen(new GroupNameScreen(this, Component.translatable("flashback.tiktok.new_title"), this.nextTikTokName(), name -> {
+            if (this.tiktoks.byName(name) != null) {
+                return Component.translatable("flashback.tiktok.exists");
+            }
+            TikToks.TikTok tiktok = this.tiktoks.create(name);
+            this.saveTikToks();
+            this.putInto(tiktok, chosen);
+            return null;
+        }, "flashback.tiktok.name", ReplayGroups.MAX_NAME_LENGTH, false));
+    }
+
+    private void chooseTikTok() {
+        List<HubEntry> chosen = this.loose(this.selectedEntries());
+        if (!chosen.isEmpty()) {
+            this.minecraft.gui.setScreen(new TikTokChooserScreen(this, this.tiktoksByName(), tiktok -> this.putInto(tiktok, chosen), this::newTikTok));
+        }
+    }
+
+    /** Each project becomes a version, the recordings together one more. Goes on into the TikTok. */
+    private void putInto(TikToks.TikTok tiktok, List<HubEntry> entries) {
+        UUID last = null;
+        for (HubEntry entry : entries) {
+            if (entry.project != null) {
+                last = entry.project.project().uuid;
+                this.tiktoks.add(tiktok, last, entry.title);
+            }
+        }
+        if (last != null) {
+            this.saveTikToks();
+        }
+        UUID version = last;
+        List<HubEntry> chosen = entries.stream().filter(entry -> entry.summary != null).toList();
+        if (chosen.isEmpty()) {
+            this.enterTikTok(tiktok, version);
+        } else if (!this.needingCopy(chosen).isEmpty()) {
+            this.convertThen(chosen, ready -> this.newVersion(tiktok.id, version, ready));
+        } else {
+            this.newVersion(tiktok.id, version, this.usable(chosen));
+        }
+    }
+
+    private void newVersion(UUID id, @Nullable UUID chosen, List<HubEntry> recordings) {
+        TikToks.TikTok tiktok = this.tiktoks.get(id);
+        if (tiktok != null) {
+            this.returnTo(id, chosen);
+            this.minecraft.gui.setScreen(ProjectEditScreen.createVersion(this, tiktok,
+                recordings.stream().map(entry -> entry.summary).filter(ReplaySummary::canOpen).toList()));
+        }
+    }
+
+    /** Without TikToks and folders: what can go into a TikTok or be put aside. */
+    private List<HubEntry> loose(List<HubEntry> entries) {
+        return entries.stream().filter(entry -> entry.project != null || entry.summary != null).toList();
+    }
+
+    private boolean inReview(HubEntry entry) {
+        return this.tiktoks.inReview(entry.groupKey());
+    }
+
+    private void setReview(List<HubEntry> entries, boolean aside) {
+        for (HubEntry entry : entries) this.tiktoks.setReview(entry.groupKey(), aside);
+        this.saveTikToks();
+        this.rebuildVisible();
+        this.updateActions();
+    }
+
+    /** Puts the selected cards aside; when all of them are there already, takes them back. */
+    private void toggleReview() {
+        List<HubEntry> entries = this.loose(this.selectedEntries());
+        if (!entries.isEmpty()) {
+            this.setReview(entries, !entries.stream().allMatch(this::inReview));
+        }
+    }
+
+    // ---- Setup ----
 
     @Override
     public void added() {
@@ -214,7 +405,9 @@ public class ProjectHubScreen extends Screen {
         }
         this.backButton = this.addRenderableWidget(new HubButton(HubButton.Style.SECONDARY, CommonComponents.GUI_BACK, this::onClose));
         this.oldListButton = this.addButton("flashback.project_hub.old_list", () -> this.minecraft.gui.setScreen(new SelectReplayScreen(this)));
-        this.newProjectButton = this.addButton("flashback.project_hub.new_project", this::newProject);
+        this.newTikTokButton = this.addButton("flashback.tiktok.new", this::newTikTok);
+        this.toTikTokButton = this.addButton("flashback.tiktok.put_into", this::chooseTikTok);
+        this.reviewButton = this.addButton("flashback.tiktok.aside", this::toggleReview);
         this.groupButton = this.addButton("flashback.project_hub.group", this::chooseGroup);
         this.tagButton = this.addButton("flashback.project_hub.tags", this::editTags);
         this.leaveButton = this.addRenderableWidget(new HubButton(HubButton.Style.TAB,
@@ -223,7 +416,9 @@ public class ProjectHubScreen extends Screen {
         this.deleteButton = this.addButton("flashback.project_hub.delete", this::deleteSelected);
         this.openButton = this.addRenderableWidget(new HubButton(HubButton.Style.PRIMARY,
             Component.translatable("flashback.project_hub.open"), this::runPrimary));
-        this.newProjectButton.setTooltip(Tooltip.create(Component.translatable("flashback.project_hub.new_project.hint")));
+        this.newTikTokButton.setTooltip(Tooltip.create(Component.translatable("flashback.tiktok.new.hint")));
+        this.toTikTokButton.setTooltip(Tooltip.create(Component.translatable("flashback.tiktok.put_into.hint")));
+        this.reviewButton.setTooltip(Tooltip.create(Component.translatable("flashback.tiktok.aside.hint")));
         this.groupButton.setTooltip(Tooltip.create(Component.translatable("flashback.project_hub.group.hint")));
         this.tagButton.setTooltip(Tooltip.create(Component.translatable("flashback.project_hub.tags.hint")));
 
@@ -285,12 +480,16 @@ public class ProjectHubScreen extends Screen {
         this.deleteButton.setMessage(Component.translatable(in ? "flashback.project_hub.remove_from_project" : "flashback.project_hub.delete"));
         this.editButton.setMessage(Component.translatable(in ? "flashback.project_hub.edit_project" : "flashback.project_hub.edit"));
         this.oldListButton.visible = !in;
-        this.newProjectButton.visible = !in;
-        this.groupButton.visible = !in;
+        this.newTikTokButton.visible = !in;
+        this.toTikTokButton.visible = !in;
+        // Groups are for the recordings; the TikToks have the row of what was put aside
+        HubButton sorting = this.tab == Tab.RECORDINGS ? this.groupButton : this.reviewButton;
+        this.groupButton.visible = !in && sorting == this.groupButton;
+        this.reviewButton.visible = !in && sorting == this.reviewButton;
         HubButton[] left = in ? new HubButton[]{this.backButton} : new HubButton[]{this.backButton, this.oldListButton};
         // From the right edge; the first and the last are the main actions and stay on top when two rows are needed
         HubButton[] right = in ? new HubButton[]{this.openButton, this.deleteButton, this.tagButton, this.editButton}
-            : new HubButton[]{this.openButton, this.deleteButton, this.editButton, this.tagButton, this.groupButton, this.newProjectButton};
+            : new HubButton[]{this.openButton, this.deleteButton, this.editButton, this.tagButton, sorting, this.toTikTokButton, this.newTikTokButton};
         int needed = this.margin * 2 + 130;
         for (HubButton button : left) needed += this.buttonWidth(button) + GAP;
         for (HubButton button : right) needed += this.buttonWidth(button) + GAP;
@@ -331,7 +530,7 @@ public class ProjectHubScreen extends Screen {
     private void layoutChips() {
         this.chips.clear();
         int right = this.width - this.margin;
-        if (this.inside == null && this.tab != Tab.PROJECTS && !this.projectsOf.isEmpty()) {
+        if (this.inside == null && this.tab == Tab.RECORDINGS && !this.projectsOf.isEmpty()) {
             String label = I18n.get("flashback.project_hub.show_assigned");
             int width = this.font.width(label) + 22;
             right -= width;
@@ -382,6 +581,9 @@ public class ProjectHubScreen extends Screen {
             int widest = Math.max(this.font.width(I18n.get("flashback.project_hub.open")), this.font.width(I18n.get("flashback.project_hub.open_project")));
             return Math.max(widest, this.font.width(I18n.get("flashback.project_hub.convert", ReplayConversion.currentTarget().versionName()))) + 26;
         }
+        if (button == this.reviewButton) {
+            return Math.max(this.font.width(I18n.get("flashback.tiktok.aside")), this.font.width(I18n.get("flashback.tiktok.take_back"))) + 14;
+        }
         return this.font.width(button.getMessage()) + 14;
     }
 
@@ -427,7 +629,7 @@ public class ProjectHubScreen extends Screen {
             this.columns = fit;
             this.cardWidth = (this.gridWidth - GAP * (this.columns - 1)) / this.columns;
             this.thumbHeight = this.cardWidth * 9 / 16;
-            this.cardHeight = this.thumbHeight + this.font.lineHeight * 2 + 11;
+            this.cardHeight = this.thumbHeight + this.captionHeight();
         }
         this.layoutContent();
     }
@@ -437,26 +639,50 @@ public class ProjectHubScreen extends Screen {
         this.groupRows.clear();
         this.cardX = new int[this.visible.size()];
         this.cardY = new int[this.visible.size()];
+        this.cardW = new int[this.visible.size()];
+        this.cardH = new int[this.visible.size()];
         int y = 0;
         int index = 0;
         for (Section section : this.sections) {
-            if (section.header()) {
+            if (section.row() != Row.NONE) {
                 if (y > 0) y += 4;
-                this.groupRows.add(new GroupRow(section.group(), section.count(), section.collapsed(), y));
+                this.groupRows.add(new GroupRow(section.row(), section.group(), section.count(), section.collapsed(), y));
                 y += GROUP_ROW_HEIGHT + GAP;
             }
             if (section.collapsed() || section.entries().isEmpty()) {
                 continue;
             }
             List<HubEntry> entries = section.entries();
-            for (int i = 0; i < entries.size() && index < this.visible.size(); i++, index++) {
-                this.cardX[index] = this.gridX + i % this.columns * (this.cardWidth + GAP);
-                this.cardY[index] = y + i / this.columns * (this.cardHeight + GAP);
+            int columns = this.columns;
+            int width = this.cardWidth;
+            int height = this.cardHeight;
+            if (!this.compact && entries.getFirst().tiktok != null) {
+                // The films are upright, so their cards are too: narrower and taller
+                int min = Mth.clamp(this.gridWidth / 7, 96, 220);
+                columns = Math.max(2, (this.gridWidth + GAP) / (min + GAP));
+                width = (this.gridWidth - GAP * (columns - 1)) / columns;
+                height = this.tallThumbHeight(width) + this.captionHeight();
             }
-            int rows = (entries.size() + this.columns - 1) / this.columns;
-            y += rows * (this.cardHeight + GAP);
+            for (int i = 0; i < entries.size() && index < this.visible.size(); i++, index++) {
+                this.cardX[index] = this.gridX + i % columns * (width + GAP);
+                this.cardY[index] = y + i / columns * (height + GAP);
+                this.cardW[index] = width;
+                this.cardH[index] = height;
+            }
+            int rows = (entries.size() + columns - 1) / columns;
+            y += rows * (height + GAP);
         }
         this.contentHeight = Math.max(0, y - GAP);
+    }
+
+    /** The name and the line under it. */
+    private int captionHeight() {
+        return this.font.lineHeight * 2 + 11;
+    }
+
+    /** 3:4, but never so tall that the name of the card does not fit in the list. */
+    private int tallThumbHeight(int width) {
+        return Math.max(60, Math.min(width * 4 / 3, this.gridHeight - this.captionHeight() - GAP));
     }
 
     private boolean showWordmark() {
@@ -471,8 +697,7 @@ public class ProjectHubScreen extends Screen {
         for (Tab value : Tab.values()) {
             Component label = Component.translatable("flashback.project_hub.tab." + value.name().toLowerCase(Locale.ROOT));
             int count = switch (value) {
-                case ALL -> 0;
-                case PROJECTS -> this.projects.size();
+                case TIKTOKS -> this.tiktoks.all().size();
                 case RECORDINGS -> this.shownRecordings(false).size();
             };
             HubButton button = this.tabButtons[value.ordinal()];
@@ -489,6 +714,7 @@ public class ProjectHubScreen extends Screen {
         this.loadFailed = false;
         this.groups = ReplayGroups.load();
         this.tags = ItemTags.load();
+        this.tiktoks = TikToks.load();
 
         LinkedHashMap<String, LinkedHashSet<String>> namespaces = this.currentNamespaces;
         CompletableFuture<List<PendingSelectionEntry>> replays;
@@ -520,7 +746,9 @@ public class ProjectHubScreen extends Screen {
             if (error != null) {
                 Flashback.LOGGER.error("Failed to read the projects and recordings", error);
                 this.loadFailed = true;
+                this.reopenTikTok = null;
             } else {
+                this.loaded = true;
                 this.recordings = loaded.recordings();
                 this.projects = loaded.projects();
                 Map<UUID, HubEntry> byId = new HashMap<>();
@@ -541,6 +769,13 @@ public class ProjectHubScreen extends Screen {
                         return;
                     }
                 }
+                TikToks.TikTok reopened = this.tiktoks.get(this.reopenTikTok);
+                this.reopenTikTok = null;
+                if (reopened != null) {
+                    this.rebuildVisible();
+                    this.enterTikTok(reopened, this.reopenVersion);
+                    return;
+                }
             }
             this.rebuildVisible();
             this.placeWidgets();
@@ -548,14 +783,16 @@ public class ProjectHubScreen extends Screen {
         }, this.minecraft);
     }
 
-    /** Which recordings are in which projects. */
+    /** Which recordings are in which projects; for versions the name of their TikTok says it better. */
     private void indexProjects() {
         Map<Path, List<String>> index = new HashMap<>();
         for (HubEntry entry : this.projects) {
+            TikToks.TikTok tiktok = this.tiktoks.of(entry.project.project().uuid);
+            String name = tiktok == null ? entry.title : tiktok.name();
             for (ReplaySummary summary : entry.project.summaries()) {
                 if (summary != null) {
                     List<String> names = index.computeIfAbsent(normal(summary.getPath()), path -> new ArrayList<>());
-                    if (!names.contains(entry.title)) names.add(entry.title);
+                    if (!names.contains(name)) names.add(name);
                 }
             }
         }
@@ -618,6 +855,7 @@ public class ProjectHubScreen extends Screen {
             for (HubEntry entry : this.insideEntries) keys.add(entry.groupKey());
         } else {
             for (HubEntry entry : this.recordings) keys.add(entry.groupKey());
+            for (TikToks.TikTok tiktok : this.tiktoks.all()) keys.add(ItemTags.key("tiktok", tiktok.id.toString()));
             for (HubEntry entry : this.projects) {
                 keys.add(entry.groupKey());
                 for (ReplaySummary summary : entry.project.summaries()) {
@@ -650,11 +888,10 @@ public class ProjectHubScreen extends Screen {
                 this.anchorKey = entry.key;
                 this.marked.clear();
                 this.marked.add(entry.key);
-                if (this.tab == Tab.RECORDINGS) {
-                    this.tab = lastTab = Tab.ALL;
-                }
-                // A folded group opens, the project would be hidden otherwise
-                this.groups.setCollapsed(this.groups.groupOf(entry.groupKey()), false);
+                this.tab = lastTab = Tab.TIKTOKS;
+                // A folded row opens, the project would be hidden otherwise
+                if (this.inReview(entry)) this.tiktoks.reviewCollapsed = false;
+                else this.tiktoks.looseCollapsed = false;
                 break;
             }
         }
@@ -775,18 +1012,6 @@ public class ProjectHubScreen extends Screen {
         this.marked.add(entry.key);
     }
 
-    private List<HubEntry> entriesOfTab(boolean everything) {
-        return switch (this.tab) {
-            case PROJECTS -> this.projects;
-            case RECORDINGS -> this.shownRecordings(everything);
-            case ALL -> {
-                List<HubEntry> all = new ArrayList<>(this.projects);
-                all.addAll(this.shownRecordings(everything));
-                yield all;
-            }
-        };
-    }
-
     private void rebuildVisible() {
         this.visible.clear();
         this.sections.clear();
@@ -794,12 +1019,17 @@ public class ProjectHubScreen extends Screen {
         HubQuery filter = this.query;
         if (this.inside != null) {
             List<HubEntry> entries = this.insideEntries.stream().filter(entry -> entry.matches(filter)).toList();
-            this.sections.add(new Section(null, false, entries.size(), false, entries));
+            this.sections.add(new Section(Row.NONE, null, entries.size(), false, entries));
+        } else if (!this.loaded) {
+            // Nothing is known of what is in the TikToks yet: the list says that it is loading
+            this.sections.clear();
+        } else if (this.tab == Tab.TIKTOKS) {
+            this.buildTikTokSections(filter);
         } else if (this.groups.isEmpty()) {
-            List<HubEntry> entries = this.entriesOfTab(!filter.isEmpty()).stream().filter(entry -> entry.matches(filter)).toList();
-            this.sections.add(new Section(null, false, entries.size(), false, entries));
+            List<HubEntry> entries = this.shownRecordings(!filter.isEmpty()).stream().filter(entry -> entry.matches(filter)).toList();
+            this.sections.add(new Section(Row.NONE, null, entries.size(), false, entries));
         } else {
-            this.buildGroupSections(this.entriesOfTab(!filter.isEmpty()), filter);
+            this.buildGroupSections(this.shownRecordings(!filter.isEmpty()), filter);
         }
         for (Section section : this.sections) {
             if (!section.collapsed()) this.visible.addAll(section.entries());
@@ -814,6 +1044,51 @@ public class ProjectHubScreen extends Screen {
         if (this.openButton != null) {
             this.placeGrid();
             this.updateActions();
+        }
+    }
+
+    /**
+     * The TikToks, then the projects and recordings that are in none, then those put aside. While searching both rows
+     * are open, and left out when nothing in them is found.
+     */
+    private void buildTikTokSections(HubQuery filter) {
+        Map<UUID, HubEntry> byId = this.projectsById();
+        List<HubEntry> cards = new ArrayList<>();
+        for (TikToks.TikTok tiktok : this.tiktoksByName()) {
+            HubEntry card = HubEntry.of(tiktok, byId);
+            card.tags = this.tags.of(card.groupKey());
+            LinkedHashSet<String> inner = new LinkedHashSet<>();
+            for (TikToks.Version version : tiktok.versions()) {
+                HubEntry project = byId.get(version.project());
+                if (project != null) {
+                    inner.addAll(project.tags);
+                    inner.addAll(project.searchTags);
+                }
+            }
+            card.searchTags = List.copyOf(inner);
+            if (card.matches(filter)) cards.add(card);
+        }
+        if (!cards.isEmpty()) {
+            this.sections.add(new Section(Row.NONE, null, cards.size(), false, cards));
+        }
+        List<HubEntry> loose = new ArrayList<>();
+        List<HubEntry> review = new ArrayList<>();
+        for (HubEntry entry : this.projects) {
+            if (this.tiktoks.of(entry.project.project().uuid) == null) (this.inReview(entry) ? review : loose).add(entry);
+        }
+        for (HubEntry entry : this.recordings) {
+            if (entry.summary != null && this.copyOf(entry) == null && this.projectsOf(entry).isEmpty()) {
+                (this.inReview(entry) ? review : loose).add(entry);
+            }
+        }
+        this.addRow(Row.LOOSE, loose, this.tiktoks.looseCollapsed, filter);
+        this.addRow(Row.REVIEW, review, this.tiktoks.reviewCollapsed, filter);
+    }
+
+    private void addRow(Row row, List<HubEntry> entries, boolean collapsed, HubQuery filter) {
+        List<HubEntry> found = entries.stream().filter(entry -> entry.matches(filter)).toList();
+        if (!found.isEmpty()) {
+            this.sections.add(new Section(row, null, found.size(), collapsed && filter.isEmpty(), found));
         }
     }
 
@@ -847,18 +1122,18 @@ public class ProjectHubScreen extends Screen {
             }
         }
         if (!folders.isEmpty()) {
-            this.sections.add(new Section(null, false, folders.size(), false, folders));
+            this.sections.add(new Section(Row.NONE, null, folders.size(), false, folders));
         }
         List<String> names = new ArrayList<>(this.groups.groups());
         names.sort(NaturalOrderComparator.INSTANCE);
         for (String name : names) {
             List<HubEntry> entries = found.getOrDefault(name, List.of());
             if (filtering && entries.isEmpty()) continue;
-            this.sections.add(new Section(name, true, filtering ? entries.size() : totals.getOrDefault(name, 0),
+            this.sections.add(new Section(Row.GROUP, name, filtering ? entries.size() : totals.getOrDefault(name, 0),
                 !filtering && this.groups.isCollapsed(name), entries));
         }
         if (filtering ? !ungrouped.isEmpty() : ungroupedTotal > 0) {
-            this.sections.add(new Section(null, true, filtering ? ungrouped.size() : ungroupedTotal,
+            this.sections.add(new Section(Row.GROUP, null, filtering ? ungrouped.size() : ungroupedTotal,
                 !filtering && this.groups.isCollapsed(null), ungrouped));
         }
     }
@@ -866,8 +1141,8 @@ public class ProjectHubScreen extends Screen {
     private void switchTab(Tab newTab) {
         if (this.tab != newTab) {
             this.tab = lastTab = newTab;
-            this.updateTabLabels();
             this.rebuildVisible();
+            this.placeWidgets();
         }
     }
 
@@ -906,8 +1181,12 @@ public class ProjectHubScreen extends Screen {
     }
 
     private void openProject(@Nullable HubEntry entry) {
+        this.openProject(this, entry);
+    }
+
+    private void openProject(Screen from, @Nullable HubEntry entry) {
         if (entry != null && entry.project != null && entry.canRunPrimary()) {
-            HubActions.open(this, entry.project.project().file(), this.currentNamespaces,
+            HubActions.open(from, entry.project.project().file(), this.currentNamespaces,
                 ProjectEditScreen.mismatchedNamespaces(entry.project.summaries()));
         }
     }
@@ -1050,10 +1329,22 @@ public class ProjectHubScreen extends Screen {
     private void toggleGroup(GroupRow row) {
         // While searching every group is open
         if (this.query.isEmpty()) {
-            this.groups.setCollapsed(row.group(), !row.collapsed());
-            this.saveGroups();
+            this.setCollapsed(row.kind(), row.group(), !row.collapsed());
             this.rebuildVisible();
         }
+    }
+
+    private void setCollapsed(Row kind, @Nullable String group, boolean collapsed) {
+        switch (kind) {
+            case LOOSE -> this.tiktoks.looseCollapsed = collapsed;
+            case REVIEW -> this.tiktoks.reviewCollapsed = collapsed;
+            default -> {
+                this.groups.setCollapsed(group, collapsed);
+                this.saveGroups();
+                return;
+            }
+        }
+        this.saveTikToks();
     }
 
     /** The selected cards go into a group; with nothing selected this makes a new, empty one. */
@@ -1213,7 +1504,12 @@ public class ProjectHubScreen extends Screen {
         HubEntry entry = this.selected();
         boolean many = this.manySelected();
         List<HubEntry> selection = this.selectedEntries();
+        List<HubEntry> loose = this.loose(selection);
         this.tagButton.active = !this.groupable(selection).isEmpty();
+        this.toTikTokButton.active = !loose.isEmpty();
+        this.reviewButton.active = !loose.isEmpty();
+        this.reviewButton.setMessage(Component.translatable(!loose.isEmpty() && loose.stream().allMatch(this::inReview)
+            ? "flashback.tiktok.take_back" : "flashback.tiktok.aside"));
         if (this.inside != null) {
             HubEntry opened = this.insideProject();
             this.openButton.setMessage(Component.translatable("flashback.project_hub.open_project"));
@@ -1228,7 +1524,9 @@ public class ProjectHubScreen extends Screen {
             : Component.translatable(project ? "flashback.project_hub.open_project" : "flashback.project_hub.open"));
         this.openButton.active = entry != null && entry.canRunPrimary() && !many;
         this.editButton.active = entry != null && entry.folder == null && !many;
-        this.deleteButton.active = !this.groupable(selection).isEmpty();
+        // A TikTok can go once nothing is in it
+        this.deleteButton.active = !this.groupable(selection).isEmpty()
+            && selection.stream().allMatch(card -> card.tiktok == null || card.tiktok.versions().isEmpty());
     }
 
     // ---- Actions ----
@@ -1243,7 +1541,9 @@ public class ProjectHubScreen extends Screen {
         if (entry == null || !entry.canRunPrimary() || this.manySelected()) {
             return;
         }
-        if (entry.isConvertible()) {
+        if (entry.tiktok != null) {
+            this.enterTikTok(entry.tiktok, null);
+        } else if (entry.isConvertible()) {
             // Not opened but copied for this version; the copy takes its place in the list
             this.convertThen(List.of(entry), ready -> {
                 if (!ready.isEmpty()) {
@@ -1271,19 +1571,6 @@ public class ProjectHubScreen extends Screen {
         }
     }
 
-    /** With recordings selected, the new project starts with them. */
-    private void newProject() {
-        List<HubEntry> chosen = this.selectedEntries().stream().filter(entry -> entry.summary != null).toList();
-        if (!this.needingCopy(chosen).isEmpty()) {
-            this.convertThen(chosen, ready -> this.minecraft.gui.setScreen(ProjectEditScreen.create(this,
-                ready.stream().map(entry -> entry.summary).filter(ReplaySummary::canOpen).toList())));
-            return;
-        }
-        List<ReplaySummary> selection = this.usable(chosen).stream().map(entry -> entry.summary)
-            .filter(ReplaySummary::canOpen).toList();
-        this.minecraft.gui.setScreen(ProjectEditScreen.create(this, selection));
-    }
-
     private void editSelected() {
         HubEntry opened = this.insideProject();
         if (opened != null) {
@@ -1294,7 +1581,9 @@ public class ProjectHubScreen extends Screen {
         if (entry == null) {
             return;
         }
-        if (entry.project != null) {
+        if (entry.tiktok != null) {
+            this.renameTikTok(this, entry.tiktok);
+        } else if (entry.project != null) {
             this.minecraft.gui.setScreen(ProjectEditScreen.edit(this, entry.project.project()));
         } else if (entry.summary != null) {
             this.minecraft.gui.setScreen(new EditReplayScreen(this, entry.summary));
@@ -1310,6 +1599,10 @@ public class ProjectHubScreen extends Screen {
         }
         List<HubEntry> entries = this.groupable(this.selectedEntries());
         if (entries.isEmpty()) {
+            return;
+        }
+        if (entries.stream().anyMatch(entry -> entry.tiktok != null)) {
+            this.deleteTikToks(entries);
             return;
         }
         List<HubEntry> deletedProjects = entries.stream().filter(entry -> entry.project != null).toList();
@@ -1338,6 +1631,22 @@ public class ProjectHubScreen extends Screen {
         }, title, message, Component.translatable("flashback.project_hub.delete"), CommonComponents.GUI_CANCEL));
     }
 
+    /** Only those without versions, so nothing is lost and nothing has to be asked. */
+    private void deleteTikToks(List<HubEntry> entries) {
+        if (entries.stream().anyMatch(entry -> entry.tiktok == null || !entry.tiktok.versions().isEmpty())) {
+            this.toast(Component.translatable("flashback.tiktok.not_empty"), Component.translatable("flashback.tiktok.not_empty.hint"));
+            return;
+        }
+        for (HubEntry entry : entries) {
+            this.tiktoks.removeEmpty(entry.tiktok);
+            this.tags.forget(entry.groupKey());
+        }
+        this.saveTikToks();
+        this.tags.trySave();
+        this.updateTabLabels();
+        this.rebuildVisible();
+    }
+
     private Set<String> projectsUsing(List<HubEntry> recordings, List<HubEntry> except) {
         Set<java.nio.file.Path> paths = new HashSet<>();
         for (HubEntry entry : recordings) paths.add(entry.summary.getPath());
@@ -1362,12 +1671,14 @@ public class ProjectHubScreen extends Screen {
                 }
                 this.groups.assign(entry.groupKey(), null);
                 this.tags.forget(entry.groupKey());
+                this.tiktoks.setReview(entry.groupKey(), false);
             } catch (IOException e) {
                 Flashback.LOGGER.error("Unable to delete {}", entry.title, e);
                 failed.add(entry.title);
             }
         }
         this.saveGroups();
+        this.saveTikToks();
         this.tags.trySave();
         if (!failed.isEmpty()) {
             SystemToast.add(this.minecraft.gui.toastManager(), FlashbackSystemToasts.RECORDING_TOAST,
@@ -1533,26 +1844,37 @@ public class ProjectHubScreen extends Screen {
         return true;
     }
 
+    /** What a drop on a TikTok would make: all of one kind, so it is clear what becomes a version. */
+    private boolean fitsTikTok(List<HubEntry> entries) {
+        return entries.stream().allMatch(entry -> entry.project != null) || entries.stream().allMatch(entry -> entry.summary != null);
+    }
+
     /**
-     * Where a drop at this point goes: recordings dropped on a project go into it; otherwise to a group row, or the
-     * group of the card under it. Null: nowhere.
+     * Where a drop at this point goes: on a TikTok it becomes a version of it, recordings dropped on a project go into
+     * it; otherwise to a row, or the row the card under it is in. Null: nowhere.
      */
     @Nullable
     private Drop dropTarget(double x, double y) {
         GroupRow row = this.groupRowAt(x, y);
         if (row != null) {
-            return new Drop(null, row.group());
+            return new Drop(null, row.kind(), row.group());
         }
         int index = this.cardAt(x, y);
         if (index < 0 || this.dragged.contains(this.visible.get(index))) {
             return null;
         }
         HubEntry under = this.visible.get(index);
+        if (under.tiktok != null) {
+            return this.fitsTikTok(this.dragged) ? new Drop(under, Row.NONE, null) : null;
+        }
         if (under.project != null && this.dragged.stream().allMatch(entry -> entry.summary != null)) {
-            return new Drop(under, null);
+            return new Drop(under, Row.NONE, null);
+        }
+        if (this.tab == Tab.TIKTOKS) {
+            return new Drop(null, this.inReview(under) ? Row.REVIEW : Row.LOOSE, null);
         }
         String key = under.groupKey();
-        return key == null || this.groupRows.isEmpty() ? null : new Drop(null, this.groups.groupOf(key));
+        return key == null || this.groupRows.isEmpty() ? null : new Drop(null, Row.GROUP, this.groups.groupOf(key));
     }
 
     private void drop(double x, double y) {
@@ -1560,8 +1882,20 @@ public class ProjectHubScreen extends Screen {
         if (target == null) {
             return;
         }
-        if (target.project() != null) {
-            this.addToProject(target.project(), List.copyOf(this.dragged));
+        List<HubEntry> dropped = List.copyOf(this.dragged);
+        if (target.card() != null) {
+            if (target.card().tiktok != null) {
+                this.putInto(target.card().tiktok, dropped);
+            } else {
+                this.addToProject(target.card(), dropped);
+            }
+            return;
+        }
+        if (target.row() != Row.GROUP) {
+            boolean aside = target.row() == Row.REVIEW;
+            if (dropped.stream().anyMatch(entry -> this.inReview(entry) != aside)) {
+                this.setReview(dropped, aside);
+            }
             return;
         }
         String group = target.group();
@@ -1583,7 +1917,7 @@ public class ProjectHubScreen extends Screen {
         if (this.pressIndex >= 0 && this.pressIndex < this.visible.size()) {
             if (this.dragged.isEmpty() && this.inside == null && (!this.groupRows.isEmpty() || !this.projects.isEmpty())
                     && Math.abs(event.x() - this.pressX) + Math.abs(event.y() - this.pressY) > 6) {
-                this.dragged = this.groupable(this.isMarked(this.pressIndex) ? this.selectedEntries() : List.of(this.visible.get(this.pressIndex)));
+                this.dragged = this.loose(this.isMarked(this.pressIndex) ? this.selectedEntries() : List.of(this.visible.get(this.pressIndex)));
             }
             if (!this.dragged.isEmpty()) {
                 // Near the top or bottom edge the list scrolls, so a group out of sight can be reached
@@ -1599,12 +1933,19 @@ public class ProjectHubScreen extends Screen {
     public boolean mouseReleased(MouseButtonEvent event) {
         this.draggingScrollbar = false;
         if (this.pressIndex >= 0) {
+            boolean clicked = this.dragged.isEmpty() && this.pressIndex < this.visible.size()
+                && this.cardAt(event.x(), event.y()) == this.pressIndex;
+            int pressed = this.pressIndex;
+            this.pressIndex = -1;
             if (!this.dragged.isEmpty()) {
                 this.drop(event.x(), event.y());
-            } else if (this.releaseSelectsOne && this.pressIndex < this.visible.size() && this.cardAt(event.x(), event.y()) == this.pressIndex) {
-                this.select(this.pressIndex);
+            } else if (clicked && this.visible.get(pressed).tiktok != null) {
+                // One click is enough to go into a TikTok; Ctrl+click selects it
+                this.select(pressed);
+                this.enterTikTok(this.visible.get(pressed).tiktok, null);
+            } else if (clicked && this.releaseSelectsOne) {
+                this.select(pressed);
             }
-            this.pressIndex = -1;
             this.releaseSelectsOne = false;
             this.dragged = List.of();
             return true;
@@ -1626,7 +1967,7 @@ public class ProjectHubScreen extends Screen {
         if (this.inGrid(x, y)) {
             double contentY = y - this.gridY + this.scroll();
             for (int i = 0; i < this.visible.size(); i++) {
-                if (x >= this.cardX[i] && x < this.cardX[i] + this.cardWidth && contentY >= this.cardY[i] && contentY < this.cardY[i] + this.cardHeight) {
+                if (x >= this.cardX[i] && x < this.cardX[i] + this.cardW[i] && contentY >= this.cardY[i] && contentY < this.cardY[i] + this.cardH[i]) {
                     return i;
                 }
             }
@@ -1682,8 +2023,8 @@ public class ProjectHubScreen extends Screen {
         int top = this.cardY[index];
         if (top < this.scroll()) {
             this.setScroll(top);
-        } else if (top + this.cardHeight > this.scroll() + this.gridHeight) {
-            this.setScroll(top + this.cardHeight - this.gridHeight);
+        } else if (top + this.cardH[index] > this.scroll() + this.gridHeight) {
+            this.setScroll(top + this.cardH[index] - this.gridHeight);
         }
     }
 
@@ -1770,7 +2111,8 @@ public class ProjectHubScreen extends Screen {
     }
 
     private void drawGrid(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
-        if (this.visible.isEmpty() && this.groupRows.isEmpty()) {
+        if (this.reopenTikTok != null || this.visible.isEmpty() && this.groupRows.isEmpty()) {
+            // On the way back into a TikTok the list is not shown for the moment it takes to read it
             this.drawEmptyState(graphics);
             return;
         }
@@ -1790,8 +2132,8 @@ public class ProjectHubScreen extends Screen {
         }
         for (int index = 0; index < this.visible.size(); index++) {
             int y = this.gridY + this.cardY[index] - scroll;
-            if (y + this.cardHeight > this.gridY && y < bottom) {
-                this.drawCard(graphics, this.visible.get(index), this.cardX[index], y, index == hovered, index == selected || this.isMarked(index));
+            if (y + this.cardH[index] > this.gridY && y < bottom) {
+                this.drawCard(graphics, this.visible.get(index), this.cardX[index], y, this.cardW[index], this.cardH[index], index == hovered, index == selected || this.isMarked(index));
             }
         }
         if (!this.dragged.isEmpty()) {
@@ -1821,23 +2163,23 @@ public class ProjectHubScreen extends Screen {
         for (int i = 0; i < this.visible.size(); i++) {
             if (this.dragged.contains(this.visible.get(i))) {
                 int y = this.gridY + this.cardY[i] - scroll;
-                graphics.fill(this.cardX[i], y, this.cardX[i] + this.cardWidth, y + this.cardHeight, 0x90000000);
+                graphics.fill(this.cardX[i], y, this.cardX[i] + this.cardW[i], y + this.cardH[i], 0x90000000);
             }
         }
         Drop target = this.dropTarget(mouseX, mouseY);
         if (target == null) {
             return;
         }
-        if (target.project() != null) {
-            int index = this.visible.indexOf(target.project());
+        if (target.card() != null) {
+            int index = this.visible.indexOf(target.card());
             if (index >= 0) {
                 HubStyle.border(graphics, this.cardX[index] - 1, this.gridY + this.cardY[index] - scroll - 1,
-                    this.cardWidth + 2, this.cardHeight + 2, HubStyle.ACCENT);
+                    this.cardW[index] + 2, this.cardH[index] + 2, HubStyle.ACCENT);
             }
             return;
         }
         for (GroupRow row : this.groupRows) {
-            if (Objects.equals(row.group(), target.group())) {
+            if (row.kind() == target.row() && Objects.equals(row.group(), target.group())) {
                 HubStyle.border(graphics, this.gridX, this.gridY + row.y() - scroll, this.gridWidth, GROUP_ROW_HEIGHT, HubStyle.ACCENT);
             }
         }
@@ -1850,8 +2192,10 @@ public class ProjectHubScreen extends Screen {
         }
         String what = this.dragged.size() == 1 ? this.dragged.getFirst().title : I18n.get("flashback.project_hub.selected", this.dragged.size());
         Drop target = this.dropTarget(mouseX, mouseY);
-        String where = target == null ? null : target.project() != null ? target.project().title
-            : target.group() != null ? target.group() : I18n.get("flashback.project_hub.groups.ungrouped");
+        String where = target == null ? null : target.card() == null
+            ? new GroupRow(target.row(), target.group(), 0, false, 0).label()
+            : target.card().tiktok == null ? target.card().title
+            : I18n.get("flashback.tiktok.project_name", target.card().title, target.card().tiktok.nextNumber());
         String text = target == null ? what : what + " → " + where;
         HubStyle.badge(graphics, this.font, HubStyle.fit(this.font, text, 260), mouseX + 10, mouseY + 6, false,
             target == null ? HubStyle.MUTED : HubStyle.ACCENT);
@@ -1861,7 +2205,8 @@ public class ProjectHubScreen extends Screen {
         int x = this.gridX;
         int right = x + this.gridWidth;
         graphics.fill(x, y, right, y + GROUP_ROW_HEIGHT, hovered ? HubStyle.CARD_HOVER : HubStyle.CARD);
-        graphics.fill(x, y, x + 3, y + GROUP_ROW_HEIGHT, HubStyle.groupColour(row.group()));
+        graphics.fill(x, y, x + 3, y + GROUP_ROW_HEIGHT,
+            row.kind() == Row.LOOSE ? HubStyle.ACCENT : HubStyle.groupColour(row.group()));
         int textY = y + (GROUP_ROW_HEIGHT - this.font.lineHeight) / 2 + 1;
         int textX = x + 9;
         if (this.query.isEmpty()) {
@@ -1877,7 +2222,7 @@ public class ProjectHubScreen extends Screen {
                     ? "flashback.project_hub.groups.rename" : "flashback.project_hub.groups.delete"), mouseX, mouseY);
             }
         }
-        String name = HubStyle.fit(this.font, row.group() == null ? I18n.get("flashback.project_hub.groups.ungrouped") : row.group(),
+        String name = HubStyle.fit(this.font, row.label(),
             right - GROUP_ICON_WIDTH * 2 - 40 - textX);
         Component label = Component.literal(name).withStyle(ChatFormatting.BOLD);
         graphics.text(this.font, label, textX, textY, HubStyle.TEXT, false);
@@ -1887,7 +2232,7 @@ public class ProjectHubScreen extends Screen {
     private void drawEmptyState(GuiGraphicsExtractor graphics) {
         Component message;
         int colour = HubStyle.MUTED;
-        if (this.loading) {
+        if (this.loading || this.reopenTikTok != null) {
             message = Component.translatable("flashback.project_hub.loading").append(" " + LoadingDotsText.get(Util.getMillis()));
         } else if (this.loadFailed) {
             message = Component.translatable("flashback.project_hub.load_failed");
@@ -1896,8 +2241,8 @@ public class ProjectHubScreen extends Screen {
             message = Component.translatable("flashback.project_hub.empty.search");
         } else if (this.inside != null) {
             message = Component.translatable("flashback.project_hub.empty.inside");
-        } else if (this.tab == Tab.PROJECTS) {
-            message = Component.translatable("flashback.project_hub.empty.projects");
+        } else if (this.tab == Tab.TIKTOKS) {
+            message = Component.translatable("flashback.tiktok.none_yet");
         } else {
             // Nothing to list, but there are recordings: all of them are in projects
             message = Component.translatable(this.tab == Tab.RECORDINGS && !this.recordings.isEmpty()
@@ -1913,9 +2258,11 @@ public class ProjectHubScreen extends Screen {
         }
     }
 
-    private void drawCard(GuiGraphicsExtractor graphics, HubEntry entry, int x, int y, boolean hovered, boolean selected) {
+    private void drawCard(GuiGraphicsExtractor graphics, HubEntry entry, int x, int y, int cardWidth, int cardHeight,
+                          boolean hovered, boolean selected) {
+        int thumbHeight = this.compact ? this.thumbHeight : cardHeight - this.captionHeight();
         int background = selected ? HubStyle.CARD_SELECTED : hovered ? HubStyle.CARD_HOVER : HubStyle.CARD;
-        graphics.fill(x, y, x + this.cardWidth, y + this.cardHeight, background);
+        graphics.fill(x, y, x + cardWidth, y + cardHeight, background);
 
         boolean unavailable = entry.isBroken();
         int titleColour = unavailable ? HubStyle.ERROR
@@ -1930,11 +2277,16 @@ public class ProjectHubScreen extends Screen {
         } else if (entry.isConvertible()) {
             status = entry.versionLabel();
             statusColour = HubStyle.WARNING;
+        } else if (entry.tiktok != null) {
+            status = null;
         } else if (entry.project != null) {
             status = I18n.get(entry.project.isEmpty() ? "flashback.project_hub.badge.empty" : "flashback.project_hub.badge.project");
             if (entry.project.isEmpty()) statusColour = HubStyle.MUTED;
         } else if (entry.slot() >= 0) {
             status = String.valueOf(entry.slot() + 1);
+        } else if (this.tab == Tab.RECORDINGS && this.inReview(entry) && this.projectsOf(entry).isEmpty()) {
+            status = I18n.get("flashback.tiktok.review");
+            statusColour = HubStyle.MUTED;
         } else {
             List<String> owners = this.projectsOf(entry);
             status = owners.isEmpty() ? null : owners.size() == 1 ? I18n.get("flashback.project_hub.badge.in_project", owners.getFirst())
@@ -1946,45 +2298,45 @@ public class ProjectHubScreen extends Screen {
         if (this.compact) {
             int thumbX = x + 3;
             int thumbY = y + 3;
-            int thumbWidth = this.thumbHeight * 16 / 9;
-            this.drawThumbnail(graphics, entry, thumbX, thumbY, thumbWidth, this.thumbHeight, hovered);
+            int thumbWidth = entry.tiktok != null ? thumbHeight * 3 / 4 : thumbHeight * 16 / 9;
+            this.drawThumbnail(graphics, entry, thumbX, thumbY, thumbWidth, thumbHeight, hovered);
             if (entry.duration != null && this.font.width(entry.duration) + 8 <= thumbWidth) {
                 HubStyle.badge(graphics, this.font, entry.duration, thumbX + thumbWidth - 1,
-                    thumbY + this.thumbHeight - this.font.lineHeight - 3, true, HubStyle.TEXT);
+                    thumbY + thumbHeight - this.font.lineHeight - 3, true, HubStyle.TEXT);
             }
             int textX = thumbX + thumbWidth + 6;
-            int textWidth = x + this.cardWidth - 4 - textX;
+            int textWidth = x + cardWidth - 4 - textX;
             graphics.text(this.font, HubStyle.fit(this.font, entry.title, textWidth), textX, y + 7, titleColour, false);
             String detail = unavailable ? status : tagLine.isEmpty() ? entry.detail : entry.detail + "  " + tagLine;
             graphics.text(this.font, HubStyle.fit(this.font, detail, textWidth), textX, y + 20,
-                unavailable ? statusColour : entry.project != null ? HubStyle.ACCENT : HubStyle.MUTED, false);
+                unavailable ? statusColour : entry.project != null || entry.tiktok != null ? HubStyle.ACCENT : HubStyle.MUTED, false);
         } else {
-            if (entry.project != null) {
-                // A second sheet behind the first: more than one recording inside
-                graphics.fill(x + 4, y - 2, x + this.cardWidth - 4, y, 0xFF3A3D47);
+            if (entry.project != null || entry.tiktok != null && entry.tiktok.versions().size() > 1) {
+                // A second sheet behind the first: more than one recording or version inside
+                graphics.fill(x + 4, y - 2, x + cardWidth - 4, y, 0xFF3A3D47);
             }
-            this.drawThumbnail(graphics, entry, x, y, this.cardWidth, this.thumbHeight, hovered);
+            this.drawThumbnail(graphics, entry, x, y, cardWidth, thumbHeight, hovered);
             if (entry.duration != null) {
-                HubStyle.badge(graphics, this.font, entry.duration, x + this.cardWidth - 3,
-                    y + this.thumbHeight - this.font.lineHeight - 4, true, HubStyle.TEXT);
+                HubStyle.badge(graphics, this.font, entry.duration, x + cardWidth - 3,
+                    y + thumbHeight - this.font.lineHeight - 4, true, HubStyle.TEXT);
             }
             if (status != null) {
-                HubStyle.badge(graphics, this.font, HubStyle.fit(this.font, status, this.cardWidth - 12), x + 3, y + 3, false, statusColour);
+                HubStyle.badge(graphics, this.font, HubStyle.fit(this.font, status, cardWidth - 12), x + 3, y + 3, false, statusColour);
             }
             if (!tagLine.isEmpty()) {
-                int room = this.cardWidth - 12 - (entry.duration == null ? 0 : this.font.width(entry.duration) + 10);
+                int room = cardWidth - 12 - (entry.duration == null ? 0 : this.font.width(entry.duration) + 10);
                 HubStyle.badge(graphics, this.font, HubStyle.fit(this.font, tagLine, room), x + 3,
-                    y + this.thumbHeight - this.font.lineHeight - 4, false, HubStyle.TAG);
+                    y + thumbHeight - this.font.lineHeight - 4, false, HubStyle.TAG);
             }
-            int textWidth = this.cardWidth - 10;
-            graphics.text(this.font, HubStyle.fit(this.font, entry.title, textWidth), x + 5, y + this.thumbHeight + 5, titleColour, false);
+            int textWidth = cardWidth - 10;
+            graphics.text(this.font, HubStyle.fit(this.font, entry.title, textWidth), x + 5, y + thumbHeight + 5, titleColour, false);
             graphics.text(this.font, HubStyle.fit(this.font, entry.detail, textWidth), x + 5,
-                y + this.thumbHeight + 6 + this.font.lineHeight, HubStyle.MUTED, false);
+                y + thumbHeight + 6 + this.font.lineHeight, HubStyle.MUTED, false);
         }
 
-        HubStyle.border(graphics, x, y, this.cardWidth, this.cardHeight, selected ? HubStyle.ACCENT : hovered ? 0xFF565A65 : 0xFF22242C);
+        HubStyle.border(graphics, x, y, cardWidth, cardHeight, selected ? HubStyle.ACCENT : hovered ? 0xFF565A65 : 0xFF22242C);
         if (selected) {
-            graphics.fill(x, y + this.cardHeight - 2, x + this.cardWidth, y + this.cardHeight, HubStyle.ACCENT);
+            graphics.fill(x, y + cardHeight - 2, x + cardWidth, y + cardHeight, HubStyle.ACCENT);
         }
     }
 
@@ -2027,7 +2379,8 @@ public class ProjectHubScreen extends Screen {
             if (!entry.tags.isEmpty()) detail += "  ·  " + entry.tagLine();
         } else {
             if (!this.visible.isEmpty()) {
-                String hint = I18n.get(this.inside != null ? "flashback.project_hub.hint.inside" : "flashback.project_hub.hint");
+                String hint = I18n.get(this.inside != null ? "flashback.project_hub.hint.inside"
+                    : this.tab == Tab.TIKTOKS && !this.tiktoks.all().isEmpty() ? "flashback.tiktok.hint" : "flashback.project_hub.hint");
                 graphics.text(this.font, HubStyle.fit(this.font, hint, width), this.infoX, this.infoY + 5, HubStyle.FAINT, false);
             }
             return;

@@ -937,6 +937,11 @@ public class Flashback implements ModInitializer, ClientModInitializer {
                         withoutExtension = filename.substring(0, filename.length() - 9);
                     }
 
+                    // A project keeps its state as long as it exists, also when it was not opened for a long time
+                    if (withoutExtension != null && Files.exists(flashbackDir.resolve("projects").resolve(withoutExtension).resolve("project.json"))) {
+                        continue;
+                    }
+
                     try {
                         boolean used = false;
 
