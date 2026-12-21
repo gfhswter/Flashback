@@ -36,7 +36,7 @@ final class Timeline {
         Map.entry("fov", "FOV"), Map.entry("tickrate", "SPEED"), Map.entry("freeze", "FREEZE"), Map.entry("timelapse", "TIMELAPSE"),
         Map.entry("time", "TIME_OF_DAY"), Map.entry("camera_shake", "CAMERA_SHAKE"), Map.entry("spectate", "SPECTATE"),
         Map.entry("audio", "AUDIO"), Map.entry("overdub", "OVERDUB"), Map.entry("block_override", "BLOCK_OVERRIDE"),
-        Map.entry("world_build", com.moulberry.flashback.keyframe.types.BuildKeyframeType.INSTANCE.id())));
+        Map.entry("visibility", "VISIBILITY"), Map.entry("world_build", com.moulberry.flashback.keyframe.types.BuildKeyframeType.INSTANCE.id())));
 
     private Timeline() {}
 
@@ -498,6 +498,7 @@ final class Timeline {
                 Entity entity = Entities.find(Game.string(data, "target"));
                 json = toJson(SpectateCamera.createKeyframe(entity, Game.choice(SpectateCamera.View.class, Game.string(data, "view", "third_person"))));
             }
+            case "visibility" -> json.addProperty("visible", false);
             case "overdub" -> throw new ToolError("Use the overdub tool to add takes");
             case "block_override", "world_build" -> throw new ToolError("Use set_blocks to change blocks");
             default -> {}

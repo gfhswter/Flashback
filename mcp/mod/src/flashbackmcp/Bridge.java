@@ -58,6 +58,7 @@ public final class Bridge {
         register("actor", Actor::register);
         register("scenes", Scenes::register);
         register("conversions", Conversions::register);
+        register("review", Review::register);
         TOOLS.put("list_tools", args -> GSON.toJsonTree(TOOLS.keySet()));
 
         byte[] random = new byte[32];
@@ -71,7 +72,16 @@ public final class Bridge {
             thread.setDaemon(true);
             return thread;
         }));
-        server.start();
+        // The listening thread takes over "daemon" from the thread that starts it. Otherwise it keeps the game alive
+        // after quitting, until the shutdown watchdog kills it with a crash report.
+        Thread starter = new Thread(server::start, "Flashback MCP start");
+        starter.setDaemon(true);
+        starter.start();
+        try {
+            starter.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
 
         Path file = writeDiscoveryFile(server.getAddress().getPort());
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {

@@ -42,6 +42,7 @@ const KEYFRAMES = `Keyframe types and their data (what is left out gets a sensib
 - camera_orbit: center [x,y,z], distance, yaw, pitch. Animate yaw over more than 360 for a full circle, with LINEAR.
 - track_entity: target (entity), bodyPart HEAD/BODY/ROOT, positionOffset [left,up,forward] as seen by the entity, yawOffset (0 looks the way the entity does, 180 at its face), pitchOffset, roll. The camera moves with the entity.
 - spectate: target (entity), view first_person/third_person/front; also third_person, distance, yaw_offset, pitch, follow HEAD/BODY/WORLD. Works for mobs too.
+- visibility: target (entity), visible true/false. Hides or shows that character from this tick to its next visibility keyframe; before the first one it is the other way round. Use one track per character.
 - fov: fov. tickrate: tickrate (20 is normal speed, 10 half). freeze: freeze, freezeDelay. timelapse: ticks (how long the part up to the next keyframe takes).
 - time: time (time of day, 0 to 24000). camera_shake: frequencyX, amplitudeX, frequencyY, amplitudeY. audio: path (full path of an audio file).
 Interpolations: SMOOTH, LINEAR, EASE_IN, EASE_OUT, EASE_IN_OUT, HOLD (cut), HERMITE.`;
@@ -68,6 +69,16 @@ export const TOOLS = [
   tool('organize', 'Tags, group and name of a recording or project in the start screen. Files are not moved.', {
     recording: str('File or name'), project: str('Name or uuid'), tags: list({ type: 'string' }, 'Replaces all tags'),
     group: { type: ['string', 'null'], description: 'Folder to put it in, made when it does not exist; empty to take it out' }, name: str('New name, only for a recording'),
+  }),
+
+  tool('review_notes', `What the user drew and wrote into the world of a video with "Fix in game": each note has its tick, shot, colour (wants: remove, change, add), text, the marked blocks, characters and places, and a picture of what the user saw.
+The way: list, look at the picture of each note, make a new version of the video (the old one stays), take_over the notes into it with an answer for each one that is done. The user then compares before and after and says good or not yet; what is still wrong comes back as status again, with still_wrong.
+Without video and project it is about the open replay, or outside of one it lists all versions with notes.`, {
+    action: str('Default list', ['list', 'picture', 'done', 'take_over']), video: str('Name of the TikTok, TT4 is enough'), version: int('Its version. Default: the newest'),
+    project: str('Uuid of a project instead of video'), number: int('For picture and done: number of the note'), answer: str('For done: what was changed, short, in the language of the user'),
+    from_version: int('For take_over: the older version with the notes; version is the new one'),
+    answers: { type: 'object', additionalProperties: { type: 'string' }, description: 'For take_over: what was changed, by number of the note. Notes left out stay to be done.' },
+    all: bool('For list: also those the user already called good'),
   }),
 
   tool('playback', 'Plays, pauses, jumps and sets the speed. 20 ticks are one second. With nothing given it only tells where the playhead is.', {
