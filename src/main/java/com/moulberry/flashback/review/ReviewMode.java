@@ -78,6 +78,7 @@ public final class ReviewMode {
     private static int wanted = -1;
     private static long wantedAt;
     private static int ticks;
+    private static int settling;
     private static float savedRoll;
     private static boolean savedRollOn;
 
@@ -117,6 +118,7 @@ public final class ReviewMode {
             Flashback.toggleReplayEditMode();
         }
         server = replay;
+        settling = 12;
         UUID project = replay.getMetadata().replayIdentifier;
         notes = ReviewNotes.load(project);
         shots = ReviewShots.of(editor, replay.getTotalReplayTicks());
@@ -162,6 +164,12 @@ public final class ReviewMode {
         if (Flashback.getReplayServer() != server || !Flashback.isInReplay() || minecraft.player == null || OverdubSession.isBusy()) {
             stop();
             return;
+        }
+        if (settling > 0) {
+            settling--;
+            // Catching the mouse can turn the view with one jerk, it has to begin with the picture of the video
+            minecraft.mouseHandler.setIgnoreFirstMove();
+            if (filmCamera && server.replayPaused) server.forceApplyKeyframes.set(true);
         }
         if (filmCamera && takesInput() && walking(minecraft.options)) freeTheCamera();
         if (!server.replayPaused) current = null;
