@@ -8,6 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.server.ServerTickRateManager;
 import net.minecraft.world.TickRateManager;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LightningBolt;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -43,6 +44,8 @@ public abstract class MixinTickRateManager {
                 cir.setReturnValue(!(entity instanceof ReplayPlayer));
             } else if (entity == Minecraft.getInstance().player) {
                 cir.setReturnValue(((MinecraftExt)Minecraft.getInstance()).flashback$overridingLocalPlayerTimer());
+            } else if (Flashback.EXPORT_JOB != null && entity instanceof LightningBolt bolt && Flashback.EXPORT_JOB.holdsLightning(bolt)) {
+                cir.setReturnValue(true);
             } else {
                 cir.setReturnValue(!this.runsNormally());
             }

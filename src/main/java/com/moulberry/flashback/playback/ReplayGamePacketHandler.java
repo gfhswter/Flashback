@@ -166,6 +166,9 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
             ((ServerLevelExt) level).flashback$setCanSpawnEntities(true);
             try {
                 level.addFreshEntity(pendingEntity);
+                if (pendingEntity instanceof LightningBolt) {
+                    this.replayServer.lightningStruck(pendingEntity.getId());
+                }
                 ChunkPos chunkPos = ChunkPos.containing(pendingEntity.blockPosition());
                 level.getChunkSource().addTicketWithRadius(ReplayServer.ENTITY_LOAD_TICKET, chunkPos, 3);
             } catch (Exception e) {
@@ -652,18 +655,18 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
         Iterator<byte[]> iterator2 = clientboundLightUpdatePacketData.getBlockUpdates().iterator();
         this.readSectionList(x, z, levelLightEngine, LightLayer.BLOCK, blockYMask, emptyBlockYMask, iterator2);
 
+        // The light thread mustn't ask for the chunk itself: it waits for the server thread then, and once the replay is
+        // closed nobody answers. It would wait for good and keep the whole server with its world in memory
+        LevelChunk chunkAccess = this.level().getChunk(x, z);
         ((ThreadedLevelLightEngineExt)levelLightEngine).flashback$submitPost(x, z, () -> {
-            // Runs later on the light thread: leaving a take or closing the replay can remove the level before that
-            ServerLevel level = this.level();
-            if (level == null) return;
+            // Runs later: leaving a take or closing the replay can remove the level before that
+            if (this.level() == null) return;
 
             // Initialize light
-            LevelChunk chunkAccess = level.getChunk(x, z);
             chunkAccess.initializeLightSources();
             ((ThreadedLevelLightEngine)levelLightEngine).initializeLight(chunkAccess, true).thenRun(() -> {
                 // Send light data
-                LevelChunk chunkAccess2 = level.getChunk(x, z);
-                chunkAccess2.setLightCorrect(true);
+                chunkAccess.setLightCorrect(true);
 
                 ChunkPos chunkPos = new ChunkPos(x, z);
                 var lightPacket = new ClientboundLightUpdatePacket(chunkPos, levelLightEngine, null, null);

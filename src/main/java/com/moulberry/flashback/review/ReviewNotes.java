@@ -2,6 +2,9 @@ package com.moulberry.flashback.review;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.moulberry.flashback.Flashback;
 import org.jetbrains.annotations.Nullable;
@@ -14,8 +17,12 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -30,6 +37,8 @@ public final class ReviewNotes {
 
     private transient UUID project;
     private transient long modified;
+    /** Each note as it was when this and the file were last the same. */
+    private transient Map<UUID, JsonObject> known = new HashMap<>();
 
     public static Path folder() {
         return Flashback.getDataDirectory().resolve("review");
@@ -61,6 +70,7 @@ public final class ReviewNotes {
         result.notes.removeIf(note -> note == null || !note.repair());
         result.project = project;
         result.modified = modified;
+        result.known = result.snapshot();
         return result;
     }
 
@@ -81,20 +91,112 @@ public final class ReviewNotes {
         return this.project;
     }
 
-    /** Atomic. A failure is logged; returns false then. */
+    private Map<UUID, JsonObject> snapshot() {
+        Map<UUID, JsonObject> all = new HashMap<>();
+        for (ReviewNote note : this.notes) all.put(note.id, GSON.toJsonTree(note).getAsJsonObject());
+        return all;
+    }
+
+    /**
+     * What goes into the file: the file as it is now with only that changed that was changed here. The app and Claude
+     * write into it too, also while the user is still typing in the game.
+     */
+    private JsonObject merged(Path file) throws IOException {
+        JsonObject mine = GSON.toJsonTree(this).getAsJsonObject();
+        JsonObject disk = null;
+        if (Files.exists(file)) {
+            try {
+                disk = GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), JsonObject.class);
+            } catch (JsonParseException exception) {
+                // load() has put a damaged file aside
+                Flashback.LOGGER.warn("The notes in {} can't be read, they are written anew", file);
+            }
+        }
+        if (disk == null) return mine;
+
+        JsonArray result = new JsonArray();
+        Set<UUID> there = new HashSet<>();
+        Set<Integer> numbers = new HashSet<>();
+        int highest = 0;
+        if (disk.get("notes") instanceof JsonArray list) {
+            for (JsonElement element : list) {
+                UUID id = null;
+                if (element instanceof JsonObject object) {
+                    try {
+                        id = UUID.fromString(object.get("id").getAsString());
+                        int number = object.get("number").getAsInt();
+                        numbers.add(number);
+                        highest = Math.max(highest, number);
+                    } catch (RuntimeException ignored) {}
+                    ReviewNote note = id == null ? null : this.get(id);
+                    if (note != null) {
+                        there.add(id);
+                        change(object, this.known.get(id), GSON.toJsonTree(note).getAsJsonObject());
+                    }
+                }
+                result.add(element);
+            }
+        }
+        for (ReviewNote note : this.notes) {
+            if (there.contains(note.id)) continue;
+            if (!numbers.add(note.number)) {
+                // Somebody else's new note got this number first
+                for (ReviewNote other : this.notes) highest = Math.max(highest, other.number);
+                note.number = ++highest;
+                numbers.add(note.number);
+            }
+            result.add(GSON.toJsonTree(note));
+        }
+        for (Map.Entry<String, JsonElement> entry : mine.entrySet()) {
+            if (!entry.getKey().equals("notes")) disk.add(entry.getKey(), entry.getValue());
+        }
+        disk.add("notes", result);
+        return disk;
+    }
+
+    /** Puts into {@code target} what is different in {@code now} than it was {@code before}. */
+    private static void change(JsonObject target, @Nullable JsonObject before, JsonObject now) {
+        Set<String> keys = new HashSet<>(now.keySet());
+        if (before != null) keys.addAll(before.keySet());
+        for (String key : keys) {
+            JsonElement value = now.get(key);
+            if (before != null && Objects.equals(value, before.get(key))) continue;
+            if (value == null) target.remove(key);
+            else target.add(key, value);
+        }
+    }
+
+    /** Takes in what others wrote. The notes that are held somewhere stay the same objects. */
+    private void take(JsonObject written) {
+        ReviewNotes file = GSON.fromJson(written, ReviewNotes.class);
+        List<ReviewNote> all = new ArrayList<>();
+        for (ReviewNote note : file.notes) {
+            if (note == null || !note.repair()) continue;
+            ReviewNote mine = this.get(note.id);
+            if (mine != null) mine.become(note);
+            all.add(mine == null ? note : mine);
+        }
+        this.notes.clear();
+        this.notes.addAll(all);
+    }
+
+    /** Atomic, and leaves alone what others wrote meanwhile. A failure is logged; returns false then. */
     public boolean save() {
         Path file = file(this.project);
         Path temporary = null;
         try {
             Files.createDirectories(folder());
+            JsonObject written = this.merged(file);
             temporary = Files.createTempFile(folder(), "notes-", ".tmp");
-            Files.writeString(temporary, GSON.toJson(this), StandardCharsets.UTF_8);
+            Files.writeString(temporary, GSON.toJson(written), StandardCharsets.UTF_8);
             try {
                 Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException exception) {
                 Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
             }
             this.modified = modified(file);
+            this.take(written);
+            this.known = this.snapshot();
             COUNTS.remove(this.project);
             return true;
         } catch (IOException | RuntimeException exception) {

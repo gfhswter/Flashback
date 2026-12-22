@@ -161,8 +161,13 @@ public final class ReviewMode {
         Minecraft minecraft = Minecraft.getInstance();
         if (pending != null) tryPending(minecraft);
         if (!on) return;
-        if (Flashback.getReplayServer() != server || !Flashback.isInReplay() || minecraft.player == null || OverdubSession.isBusy()) {
+        if (Flashback.getReplayServer() != server || OverdubSession.isBusy()) {
             stop();
+            return;
+        }
+        if (minecraft.player == null || minecraft.level == null || !Flashback.isInReplay()) {
+            // The next recording of the project comes from another server: the world and the player are made anew
+            settling = 12;
             return;
         }
         if (settling > 0) {
@@ -373,6 +378,9 @@ public final class ReviewMode {
             if (!now.id.equals(before.id)) continue;
             boolean redraw = before.shapes.size() != now.shapes.size();
             before.picture = now.picture;
+            // Not of this change: another note may have taken the number, and the answer is Claude's
+            before.number = now.number;
+            before.answer = now.answer;
             notes.notes.set(i, before);
             if (redraw && before.status != Status.REMOVED && before.tick == currentTick()) ReviewPictures.take(before);
         }

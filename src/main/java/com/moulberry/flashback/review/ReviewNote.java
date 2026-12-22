@@ -184,6 +184,26 @@ public final class ReviewNote {
         return this.tick >= 0;
     }
 
+    /** Everything as in the other one. */
+    void become(ReviewNote other) {
+        this.number = other.number;
+        this.tick = other.tick;
+        this.shot = other.shot;
+        this.kind = other.kind;
+        this.status = other.status;
+        this.text = other.text;
+        this.shapes = other.shapes;
+        this.dimension = other.dimension;
+        this.camera = other.camera;
+        this.about = other.about;
+        this.blocks = other.blocks;
+        this.picture = other.picture;
+        this.version = other.version;
+        this.answer = other.answer;
+        this.replies = other.replies;
+        this.created = other.created;
+    }
+
     void addAbout(Set<String> names) {
         Set<String> all = new LinkedHashSet<>(this.about);
         all.addAll(names);

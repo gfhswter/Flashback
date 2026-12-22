@@ -1553,6 +1553,8 @@ public class ReplayServer extends IntegratedServer {
         this.overdubPlayback.applyReactions();
         com.moulberry.flashback.overdub.OverdubGhosts.afterReplayTick(this, this.currentTick);
 
+        this.removeOldLightning();
+
         // Add tickets for keeping entities loaded
         for (ServerLevel level : this.getAllLevels()) {
             for (Entity entity : level.getAllEntities()) {
@@ -1683,6 +1685,36 @@ public class ReplayServer extends IntegratedServer {
             }
         }
     }
+
+    // Entity id of each lightning bolt of the recording and the tick it is first seen in
+    private final Map<Integer, Integer> lightning = new java.util.concurrent.ConcurrentHashMap<>();
+
+    void lightningStruck(int entityId) {
+        this.lightning.put(entityId, this.currentTick + 1);
+    }
+
+    /** How long ago the bolt struck at this tick, 0 when it isn't one of the recording. */
+    public int lightningAge(int entityId, int tick) {
+        return Math.max(0, tick - this.lightning.getOrDefault(entityId, tick));
+    }
+
+    /**
+     * Bolts go out by themselves in the game, a recording needn't say when. Entities don't age here, so without this one
+     * from long before would strike again for a viewer who comes near it later.
+     */
+    private void removeOldLightning() {
+        if (this.lightning.isEmpty()) return;
+        this.lightning.entrySet().removeIf(bolt -> {
+            int age = this.currentTick - bolt.getValue();
+            if (age >= -1 && age <= LIGHTNING_TICKS) return false;
+            for (ServerLevel level : this.getAllLevels()) {
+                if (level.getEntity(bolt.getKey()) instanceof net.minecraft.world.entity.LightningBolt entity) entity.discard();
+            }
+            return true;
+        });
+    }
+
+    private static final int LIGHTNING_TICKS = 40;
 
     private void handleActions() {
         int timelineTarget = Math.max(0, Math.min(this.getTotalReplayTicks(), this.targetTick));
