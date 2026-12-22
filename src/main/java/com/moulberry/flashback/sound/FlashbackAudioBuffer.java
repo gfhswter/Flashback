@@ -14,29 +14,35 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class FlashbackAudioBuffer {
 
     public static FlashbackAudioBuffer EMPTY = new FlashbackAudioBuffer(48000, new byte[0], ByteBuffer.allocateDirect(0),
             new AudioFormat(48000, 8, 1, true, false));
 
+    private static final float LOWEST_DEVICE_RATE = 44100f;
+    private static final float MAX_STEP = 10f;
+
     private static class InnerCleanableState implements Runnable {
-        private SoundBuffer soundBuffer = null;
+        /** By how many samples are averaged into one, see {@link #condensing}. */
+        private final Map<Integer, SoundBuffer> soundBuffers = new ConcurrentHashMap<>();
 
         @Override
         public void run() {
-            if (this.soundBuffer == null) {
+            if (this.soundBuffers.isEmpty()) {
                 return;
             }
 
-            SoundBuffer soundBuffer = this.soundBuffer;
+            List<SoundBuffer> soundBuffers = List.copyOf(this.soundBuffers.values());
+            this.soundBuffers.clear();
 
             Minecraft.getInstance().execute(() -> {
                 Flashback.LOGGER.info("Releasing audio buffer data because it's no longer used");
-                soundBuffer.discardAlBuffer();
+                soundBuffers.forEach(SoundBuffer::discardAlBuffer);
             });
-
-            this.soundBuffer = null;
         }
     }
 
@@ -60,19 +66,58 @@ public class FlashbackAudioBuffer {
     }
 
     public void invalidate(boolean discard) {
-        SoundBuffer soundBuffer = this.innerState.soundBuffer;
-        this.innerState.soundBuffer = null;
+        List<SoundBuffer> soundBuffers = List.copyOf(this.innerState.soundBuffers.values());
+        this.innerState.soundBuffers.clear();
 
-        if (discard && soundBuffer != null) {
-            soundBuffer.discardAlBuffer();
+        if (discard) {
+            soundBuffers.forEach(SoundBuffer::discardAlBuffer);
         }
     }
 
-    public SoundBuffer soundBuffer() {
-        if (this.innerState.soundBuffer == null) {
-            this.innerState.soundBuffer = new SoundBuffer(this.rawAudioData, this.format);
+    /**
+     * OpenAL Soft takes any pitch, but never steps over more than 10 samples of a sound for one it plays.
+     * Faster than that the sound has to have fewer samples a second. The result is how many are averaged into one.
+     */
+    public int condensing(float speed) {
+        return Math.max(1, (int) Math.ceil(speed * this.sampleRate / LOWEST_DEVICE_RATE / MAX_STEP));
+    }
+
+    public SoundBuffer soundBuffer(int condensing) {
+        return this.innerState.soundBuffers.computeIfAbsent(condensing, this::createSoundBuffer);
+    }
+
+    private SoundBuffer createSoundBuffer(int condensing) {
+        if (condensing <= 1) {
+            return new SoundBuffer(this.rawAudioData, this.format);
         }
-        return this.innerState.soundBuffer;
+
+        int channels = this.format.getChannels();
+        int bytes = this.format.getSampleSizeInBits() / 8;
+        int frameSize = channels * bytes;
+        ByteBuffer source = this.rawAudioData.duplicate().order(this.rawAudioData.order());
+        int start = source.position();
+        int frames = source.remaining() / frameSize / condensing;
+        ByteBuffer condensed = ByteBuffer.allocateDirect(frames * frameSize).order(source.order());
+
+        for (int frame = 0; frame < frames; frame++) {
+            for (int channel = 0; channel < channels; channel++) {
+                int total = 0;
+                for (int i = 0; i < condensing; i++) {
+                    int index = start + (frame * condensing + i) * frameSize + channel * bytes;
+                    total += bytes == 2 ? source.getShort(index) : source.get(index);
+                }
+                if (bytes == 2) {
+                    condensed.putShort((short) (total / condensing));
+                } else {
+                    condensed.put((byte) (total / condensing));
+                }
+            }
+        }
+        condensed.flip();
+
+        // The same number of seconds, so offsets and speeds stay what they are
+        return new SoundBuffer(condensed, new AudioFormat(this.format.getSampleRate() / condensing,
+            this.format.getSampleSizeInBits(), channels, true, this.format.isBigEndian()));
     }
 
     public float durationInSeconds() {

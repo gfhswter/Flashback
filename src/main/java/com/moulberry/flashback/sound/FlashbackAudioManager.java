@@ -51,6 +51,7 @@ public class FlashbackAudioManager {
         private int startTick;
         private float seconds;
         private float speed = 1.0f;
+        private int condensing = 1;
         private boolean claimed = false;
 
         public PlayingAudioInstance(FlashbackAudioBuffer audioBuffer) {
@@ -58,6 +59,7 @@ public class FlashbackAudioManager {
         }
     }
 
+    private static final float MAX_SPEED = 64f;
     private static final List<PlayingAudioInstance> instances = new ArrayList<>();
     private static boolean handling = false;
     /** Seconds the sound is away from the tick the keyframes were read at: a cut may be drawn a moment off the clock. */
@@ -101,11 +103,16 @@ public class FlashbackAudioManager {
         }
 
         float offset = seconds;
-        float clampedSpeed = Math.max(0.1f, Math.min(10f, speed));
+        float clampedSpeed = Math.max(0.1f, Math.min(MAX_SPEED, speed));
+        int condensing = audioBuffer.condensing(clampedSpeed);
         boolean updateSpeed = instance.speed != clampedSpeed;
+        boolean updateBuffer = instance.condensing != condensing;
+        // Seconds of the sound. At 20x a frame alone is a third of one, so what counts is how long it lasts for the viewer
+        float allowedDrift = updateSpeed ? 0.05f : 0.05f * Math.max(1f, clampedSpeed);
         instance.startTick = startTick;
         instance.seconds = seconds;
         instance.speed = clampedSpeed;
+        instance.condensing = condensing;
         instance.claimed = true;
 
         if (instance.channelHandle == null || instance.channelHandle.isStopped()) {
@@ -125,37 +132,47 @@ public class FlashbackAudioManager {
                 channel.setSelfPosition(Vec3.ZERO);
                 channel.setRelative(false);
 
-                AL10.alGetError(); // Discard error
-                channel.attachStaticBuffer(audioBuffer.soundBuffer());
-                if (AL10.alGetError() != AL10.AL_NO_ERROR) {
-                    Flashback.LOGGER.error("Error attaching sound buffer, invalidating and trying again");
-                    audioBuffer.invalidate(false);
-
-                    channel.attachStaticBuffer(audioBuffer.soundBuffer());
-                    if (AL10.alGetError() != AL10.AL_NO_ERROR) {
-                        Flashback.LOGGER.error("Error attaching sound buffer a second time... bailing");
-                        return;
-                    }
-                }
-
-                AL10.alSourcef(channel.source, AL11.AL_SEC_OFFSET, offset);
-
-                channel.play();
+                playFrom(channel, audioBuffer, condensing, offset);
             });
         } else {
             instance.channelHandle.execute(channel -> {
-                channel.unpause();
-
                 if (updateSpeed) {
                     channel.setPitch(clampedSpeed);
                 }
 
+                if (updateBuffer) {
+                    channel.stop();
+                    playFrom(channel, audioBuffer, condensing, offset);
+                    return;
+                }
+
+                channel.unpause();
+
                 float secOffset = AL10.alGetSourcef(channel.source, AL11.AL_SEC_OFFSET);
-                if (Math.abs(secOffset - offset) > 0.05f) {
+                if (Math.abs(secOffset - offset) > allowedDrift) {
                     AL10.alSourcef(channel.source, AL11.AL_SEC_OFFSET, offset);
                 }
             });
         }
+    }
+
+    private static void playFrom(Channel channel, FlashbackAudioBuffer audioBuffer, int condensing, float offset) {
+        AL10.alGetError(); // Discard error
+        channel.attachStaticBuffer(audioBuffer.soundBuffer(condensing));
+        if (AL10.alGetError() != AL10.AL_NO_ERROR) {
+            Flashback.LOGGER.error("Error attaching sound buffer, invalidating and trying again");
+            audioBuffer.invalidate(false);
+
+            channel.attachStaticBuffer(audioBuffer.soundBuffer(condensing));
+            if (AL10.alGetError() != AL10.AL_NO_ERROR) {
+                Flashback.LOGGER.error("Error attaching sound buffer a second time... bailing");
+                return;
+            }
+        }
+
+        AL10.alSourcef(channel.source, AL11.AL_SEC_OFFSET, offset);
+
+        channel.play();
     }
 
     private static @Nullable PlayingAudioInstance findMatchingInstance(FlashbackAudioBuffer audioBuffer, int startTick, float seconds) {
