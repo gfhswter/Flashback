@@ -256,8 +256,8 @@ tasks.register("mergeShadowWithIncludes", Jar) {
 }
 project.assemble.dependsOn(mergeShadowWithIncludes)
 
-// Flashback 3.0: after every build, put the finished mod into the Prism test instance "26.2 Flashback 3.0"
-// (replacing any older Flashback jar there), so the game always runs the newest build.
+// Flashback 3.0: "gradlew deployToPrism" puts the finished mod into the Prism instance "26.2 Flashback 3.0"
+// (the Flashback jar that was there goes to kopie-zapasowe first). A normal build doesn't do it.
 // Skipped when that instance doesn't exist (e.g. on another machine).
 tasks.register("deployToPrism") {
     dependsOn(mergeShadowWithIncludes)
@@ -275,10 +275,17 @@ tasks.register("deployToPrism") {
         }
         // The merge task renames merged-*.jar to the main jar name on systems where that works
         File source = mergedJar.get().asFile.exists() ? mergedJar.get().asFile : mainJar.get().asFile
-        modsDir.listFiles().findAll { it.name.toLowerCase().startsWith("flashback") && it.name.endsWith(".jar") }.each { it.delete() }
+        // The jar that was there goes to the backups first, it may be the one somebody tested
+        File backups = new File("F:/PROJEKTY MC/kopie-zapasowe/przed deployToPrism " + new java.text.SimpleDateFormat("yyyy-MM-dd_HHmmss").format(new Date()))
+        modsDir.listFiles().findAll { it.name.toLowerCase().startsWith("flashback") && it.name.endsWith(".jar") }.each {
+            backups.mkdirs()
+            java.nio.file.Files.copy(it.toPath(), new File(backups, it.name).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            logger.lifecycle("deployToPrism: backed up ${it.name} -> ${backups}")
+            it.delete()
+        }
         File target = new File(modsDir, "Flashback-${modVersion}-for-MC${mcVersion}.jar")
         java.nio.file.Files.copy(source.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         logger.lifecycle("deployToPrism: copied ${source.name} -> ${target}")
     }
 }
-project.build.finalizedBy(deployToPrism)
+// Only on its own command (gradlew deployToPrism): a build is not a release, other people test with that instance
