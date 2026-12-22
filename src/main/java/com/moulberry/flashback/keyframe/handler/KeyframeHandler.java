@@ -17,6 +17,13 @@ public interface KeyframeHandler {
         return null;
     }
 
+    /**
+     * Who a spectate keyframe looks through, told before the camera is worked out. A handler with no client (the
+     * replay server) cannot work out the camera, but can find the entity itself.
+     */
+    default void applySpectateTarget(UUID target) {
+    }
+
     default boolean alwaysApplyLastKeyframe() {
         return false;
     }

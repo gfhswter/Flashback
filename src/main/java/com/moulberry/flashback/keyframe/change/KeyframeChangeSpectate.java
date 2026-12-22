@@ -25,6 +25,7 @@ public record KeyframeChangeSpectate(UUID target, boolean thirdPerson, float dis
 
     @Override
     public void apply(KeyframeHandler keyframeHandler) {
+        keyframeHandler.applySpectateTarget(this.target);
         Minecraft minecraft = keyframeHandler.getMinecraft();
         if (minecraft == null) {
             return;

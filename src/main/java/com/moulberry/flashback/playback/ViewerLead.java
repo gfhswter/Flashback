@@ -5,11 +5,16 @@ import com.moulberry.flashback.editor.ui.DualCamera;
 import com.moulberry.flashback.keyframe.change.KeyframeChange;
 import com.moulberry.flashback.keyframe.change.KeyframeChangeCameraPosition;
 import com.moulberry.flashback.keyframe.change.KeyframeChangeCameraPositionOrbit;
+import com.moulberry.flashback.keyframe.change.KeyframeChangeSpectate;
+import com.moulberry.flashback.keyframe.change.KeyframeChangeTrackEntity;
 import com.moulberry.flashback.keyframe.handler.KeyframeHandler;
 import com.moulberry.flashback.state.EditorState;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import org.joml.Vector3d;
 
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * The viewer on the server stands where the camera of this tick is, before the tick runs.
@@ -33,6 +38,12 @@ public final class ViewerLead {
         Capture capture = new Capture();
         editorState.applyKeyframes(capture, tick);
         Vector3d position = capture.position;
+        if (position == null && capture.spectateTarget != null) {
+            Entity target = findEntity(server, capture.spectateTarget);
+            if (target != null) {
+                position = new Vector3d(target.getX(), target.getY(), target.getZ());
+            }
+        }
         if (position == null) {
             return;
         }
@@ -51,12 +62,35 @@ public final class ViewerLead {
         }
     }
 
+    private static Entity findEntity(ReplayServer server, UUID uuid) {
+        for (ServerLevel level : server.getAllLevels()) {
+            Entity entity = level.getEntity(uuid);
+            if (entity != null) {
+                return entity;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A spectate or track-entity keyframe takes the camera from the camera path the same way it does on the client.
+     * Without them here the last camera keyframe of a shot before was held, and the viewer was pulled there every tick
+     * of a shot through a character's eyes: characters and terrain of that shot were gone while playing and exporting.
+     * A track-entity camera needs the client to work out, so it only stops the old path; the client leads it.
+     */
     private static final class Capture implements KeyframeHandler {
         private static final Set<Class<? extends KeyframeChange>> SUPPORTED = Set.of(
-            KeyframeChangeCameraPosition.class, KeyframeChangeCameraPositionOrbit.class
+            KeyframeChangeCameraPosition.class, KeyframeChangeCameraPositionOrbit.class,
+            KeyframeChangeSpectate.class, KeyframeChangeTrackEntity.class
         );
 
         Vector3d position;
+        UUID spectateTarget;
+
+        @Override
+        public void applySpectateTarget(UUID target) {
+            this.spectateTarget = target;
+        }
 
         @Override
         public boolean supportsKeyframeChange(Class<? extends KeyframeChange> clazz) {
