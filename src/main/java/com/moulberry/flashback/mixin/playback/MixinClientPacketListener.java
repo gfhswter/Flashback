@@ -9,12 +9,14 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value = ClientPacketListener.class, priority = 1100)
 public class MixinClientPacketListener {
@@ -52,6 +54,29 @@ public class MixinClientPacketListener {
     public void handleCustomPayloadReturn(CallbackInfo ci) {
         if (Flashback.isInReplay()) {
             Minecraft.getInstance().gui.setScreen(this.screenBeforeHandleCustomPayload);
+        }
+    }
+
+    /*
+     * Over 64 blocks at once the game puts an entity where it now is, but leaves it on its way to where it was going
+     * before: it then slides off its place to that old goal. Going over a cut brings many ticks of a fall or a flight
+     * together, so there it happens easily.
+     */
+    @Inject(method = "handleEntityPositionSync", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;snapTo(Lnet/minecraft/world/phys/Vec3;FF)V"))
+    public void handleEntityPositionSync_snapTo(CallbackInfo ci, @Local Entity entity) {
+        forgetOldGoal(entity);
+    }
+
+    @Inject(method = "setValuesFromPositionPacket", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;setPos(Lnet/minecraft/world/phys/Vec3;)V"))
+    private static void setValuesFromPositionPacket_setPos(CallbackInfoReturnable<Boolean> cir, @Local(argsOnly = true) Entity entity) {
+        forgetOldGoal(entity);
+    }
+
+    @Unique
+    private static void forgetOldGoal(Entity entity) {
+        if (Flashback.isInReplay()) {
+            var interpolation = entity.getInterpolation();
+            if (interpolation != null) interpolation.cancel();
         }
     }
 

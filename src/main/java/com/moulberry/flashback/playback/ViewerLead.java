@@ -31,9 +31,10 @@ public final class ViewerLead {
     private ViewerLead() {
     }
 
-    public static void apply(ReplayServer server, EditorState editorState, int tick) {
+    /** @return if a viewer was moved */
+    public static boolean apply(ReplayServer server, EditorState editorState, int tick) {
         if (Flashback.EXPORT_JOB == null && (server.replayPaused || DualCamera.isActive())) {
-            return;
+            return false;
         }
         Capture capture = new Capture();
         editorState.applyKeyframes(capture, tick);
@@ -45,8 +46,9 @@ public final class ViewerLead {
             }
         }
         if (position == null) {
-            return;
+            return false;
         }
+        boolean moved = false;
         for (ReplayPlayer viewer : server.getReplayViewers()) {
             if (viewer.spectatingUuid != null || viewer.isRemoved()) {
                 continue;
@@ -59,7 +61,9 @@ public final class ViewerLead {
             }
             viewer.absSnapTo(position.x, position.y, position.z);
             viewer.level().getChunkSource().move(viewer);
+            moved = true;
         }
+        return moved;
     }
 
     private static Entity findEntity(ReplayServer server, UUID uuid) {

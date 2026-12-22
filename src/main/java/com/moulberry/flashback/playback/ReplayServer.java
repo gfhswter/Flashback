@@ -1562,8 +1562,9 @@ public class ReplayServer extends IntegratedServer {
         }
 
         // Whoever is in the shot of this tick goes to the client in this tick, not in the next one
+        boolean viewerLed = false;
         if (tickChanged && !this.fastForwarding) {
-            ViewerLead.apply(this, this.getEditorState(), this.targetTick);
+            viewerLed = ViewerLead.apply(this, this.getEditorState(), this.targetTick);
         }
 
         // Tick underlying server
@@ -1576,6 +1577,10 @@ public class ReplayServer extends IntegratedServer {
             for (ReplayPlayer replayViewer : this.replayViewers) {
                 if (replayViewer.connection != null) replayViewer.connection.resumeFlushing();
             }
+        }
+
+        if (!this.fastForwarding && (Flashback.EXPORT_JOB != null || viewerLed)) {
+            this.trackEntities();
         }
 
         // Blocks built during this tick go onto the timeline
@@ -1663,6 +1668,19 @@ public class ReplayServer extends IntegratedServer {
             }
         } else if (!tickRateManager.isFrozen()) {
             tickRateManager.setFrozen(true);
+        }
+    }
+
+    /**
+     * The game looks for the entities a viewer can see only when the viewer moves, and leaves out those in a chunk that
+     * is still to be sent. After a jump the camera arrives before the chunks do and then may stand still: the characters
+     * came only when it moved again, some frames into the shot. The chunks of this tick have been sent by now.
+     */
+    private void trackEntities() {
+        for (ReplayPlayer viewer : this.replayViewers) {
+            if (!viewer.isRemoved()) {
+                viewer.level().getChunkSource().move(viewer);
+            }
         }
     }
 
