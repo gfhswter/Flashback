@@ -1286,24 +1286,32 @@ public class ExportJob {
         return all;
     }
 
-    /** The frames that are left when the trimmed parts are taken out; time on the client goes on as if they were never there. */
+    /**
+     * The frames that are left when the trimmed parts are taken out; time on the client goes on as if they were never
+     * there. Only whole ticks are taken out of it, exactly the ones that are cut. The client and the replay so begin
+     * their ticks in the same frame: when they are a part of a tick apart, a tick of the client sometimes finds no new
+     * tick of the replay and sometimes two, and everything that moves stands still and then leaps.
+     */
     private static List<TickInfo> withoutCuts(List<TickInfo> ticks, int startTick, com.moulberry.flashback.project.TimelineCuts cuts) {
         if (cuts.isEmpty()) {
             return ticks;
         }
         List<TickInfo> kept = new ArrayList<>();
-        double removed = 0;
-        double last = 0;
+        double start = playedTicks(startTick, 0, cuts);
         for (TickInfo tick : ticks) {
-            double step = tick.clientTick - last;
-            last = tick.clientTick;
-            if (cuts.contains(startTick + (int) tick.serverTick)) {
-                removed += step;
-            } else {
-                kept.add(new TickInfo(tick.serverTick, tick.clientTick - removed, tick.frozen));
+            if (!cuts.contains(startTick + (int) tick.serverTick)) {
+                kept.add(new TickInfo(tick.serverTick, playedTicks(startTick, tick.clientTick, cuts) - start, tick.frozen));
             }
         }
         return kept.isEmpty() ? ticks : kept;
+    }
+
+    /** How many ticks are played before this moment of the timeline. During a cut (a freeze can begin in one) none pass. */
+    private static double playedTicks(int startTick, double tick, com.moulberry.flashback.project.TimelineCuts cuts) {
+        int whole = (int) tick;
+        int timelineTick = startTick + whole;
+        double partial = cuts.contains(timelineTick) ? 0.0 : tick - whole;
+        return timelineTick - cuts.cutTicks(timelineTick) + partial;
     }
 
     private static List<TickInfo> calculateTicks(EditorState editorState, int startTick, int endTick, double fps) {

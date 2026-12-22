@@ -107,6 +107,8 @@
     "overdub.MixinOverdubPlayerHits",
     "overdub.MixinOverdubSounds",
     "packet_fix.MixinStringUtils",
+    "playback.AccessorMapItemSavedData",
+    "playback.AccessorSavedDataStorage",
     "playback.MixinAttributeInstance",
     "playback.MixinChunkHolder",
     "playback.MixinEntity",
@@ -136,6 +138,7 @@
     "replay_server.MixinServerGamePacketListenerImpl",
     "replay_server.MixinServerLevel",
     "replay_server.MixinServerLoginPacketListenerImpl",
+    "replay_server.MixinServerPlayer",
     "worldbuild.MixinBuildCommands",
     "worldbuild.MixinBuildPacketListener",
     "worldexport.MixinWorldDimensions"

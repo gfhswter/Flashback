@@ -1102,11 +1102,28 @@ public class ReplayServer extends IntegratedServer {
             return;
         }
         this.clearLevel(serverLevel);
+        this.forgetMapViewers(serverLevel);
         ServerLevelEvents.UNLOAD.invoker().onLevelUnload(this, serverLevel);
         try {
             serverLevel.close();
         } catch (IOException e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * A map remembers every player it was sent to, and through them the whole world they were in. In a replay the game
+     * never takes them off that list again (see MixinMapItemSavedData), so a level that is closed has to: with a map on
+     * a wall all of its terrain stayed in memory, for each time the dimension changed.
+     */
+    private void forgetMapViewers(ServerLevel closing) {
+        for (java.util.Optional<net.minecraft.world.level.saveddata.SavedData> data :
+                ((com.moulberry.flashback.mixin.playback.AccessorSavedDataStorage) this.getDataStorage()).flashback$getCache().values()) {
+            if (data.isPresent() && data.get() instanceof net.minecraft.world.level.saveddata.maps.MapItemSavedData) {
+                var map = (com.moulberry.flashback.mixin.playback.AccessorMapItemSavedData) data.get();
+                map.flashback$getCarriedBy().removeIf(viewer -> viewer.player.isRemoved() || viewer.player.level() == closing);
+                map.flashback$getCarriedByPlayers().keySet().removeIf(player -> player.isRemoved() || player.level() == closing);
+            }
         }
     }
 

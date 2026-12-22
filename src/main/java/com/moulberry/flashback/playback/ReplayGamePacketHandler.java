@@ -797,6 +797,21 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
         }
     }
 
+    /**
+     * No viewer may stay in a level that is closed. When the recording comes back to the same dimension within one
+     * jump, there is a new level by the same name. The game tells levels apart by name only, so it would leave the
+     * viewer in the closed one: they see the terrain, but none of the entities, until the dimension changes again.
+     */
+    private void moveViewers(ServerLevel closing, ServerLevel to) {
+        for (ReplayPlayer replayViewer : this.replayServer.getReplayViewers()) {
+            if (replayViewer.level() == closing) {
+                replayViewer.teleportTo(to, replayViewer.getX(), replayViewer.getY(), replayViewer.getZ(), Set.of(),
+                    replayViewer.getYRot(), replayViewer.getXRot(), true);
+                replayViewer.followLocalPlayerNextTick = true;
+            }
+        }
+    }
+
     private void ensureWorldCreated(CommonPlayerSpawnInfo commonPlayerSpawnInfo, Entity localPlayer, boolean forceReset) {
         ResourceKey<Level> dimension = commonPlayerSpawnInfo.dimension();
 
@@ -827,6 +842,7 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
             this.replayServer.getPlayerList().addWorldborderListener(serverLevel);
 
             if (oldLevel != null) {
+                this.moveViewers(oldLevel, serverLevel);
                 this.replayServer.closeLevel(oldLevel);
             }
         }
@@ -857,6 +873,7 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
             } else if (this.currentDimension != null) {
                 ServerLevel level = this.replayServer.levels.remove(this.currentDimension);
                 if (level != null) {
+                    this.moveViewers(level, newLevel);
                     this.replayServer.closeLevel(level);
                 }
             }
