@@ -1998,6 +1998,36 @@ public class ReplayServer extends IntegratedServer {
         return false;
     }
 
+    /**
+     * The server also stops by itself once it notices that the viewer left. What the game wants to run on its thread
+     * right then can come after the last look at the queue, and the game would wait for it forever: closing a replay
+     * or starting a take froze now and then. A server that is gone has nothing left to run it for.
+     */
+    @Override
+    public void executeBlocking(Runnable runnable) {
+        if (this.isSameThread()) {
+            runnable.run();
+            return;
+        }
+        java.util.concurrent.CompletableFuture<Void> done = java.util.concurrent.CompletableFuture.runAsync(runnable, this);
+        while (true) {
+            try {
+                done.get(50, java.util.concurrent.TimeUnit.MILLISECONDS);
+                return;
+            } catch (java.util.concurrent.TimeoutException e) {
+                if (this.isShutdown() && !done.isDone()) {
+                    Flashback.LOGGER.info("The replay server stopped before it ran everything, going on without it");
+                    return;
+                }
+            } catch (java.util.concurrent.ExecutionException e) {
+                throw new java.util.concurrent.CompletionException(e.getCause());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
     @Override
     public void stopServer() {
         // Remove all levels
