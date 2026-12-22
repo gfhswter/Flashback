@@ -656,14 +656,15 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
         this.readSectionList(x, z, levelLightEngine, LightLayer.BLOCK, blockYMask, emptyBlockYMask, iterator2);
 
         // The light thread mustn't ask for the chunk itself: it waits for the server thread then, and once the replay is
-        // closed nobody answers. It would wait for good and keep the whole server with its world in memory
+        // closed nobody answers. It would wait for good and keep the whole server with its world in memory.
+        // It mustn't read the blocks either: the next packet can be replacing them already
         LevelChunk chunkAccess = this.level().getChunk(x, z);
+        chunkAccess.initializeLightSources();
         ((ThreadedLevelLightEngineExt)levelLightEngine).flashback$submitPost(x, z, () -> {
             // Runs later: leaving a take or closing the replay can remove the level before that
             if (this.level() == null) return;
 
             // Initialize light
-            chunkAccess.initializeLightSources();
             ((ThreadedLevelLightEngine)levelLightEngine).initializeLight(chunkAccess, true).thenRun(() -> {
                 // Send light data
                 chunkAccess.setLightCorrect(true);

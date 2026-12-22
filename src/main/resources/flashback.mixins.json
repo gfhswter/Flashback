@@ -116,6 +116,7 @@
     "playback.MixinLivingEntity",
     "playback.MixinMapItemSavedData",
     "playback.MixinMinecraftServer",
+    "playback.MixinPalettedContainer",
     "playback.MixinPlayerChunkSender",
     "playback.MixinScoreboard",
     "playback.MixinServerClockManager",
