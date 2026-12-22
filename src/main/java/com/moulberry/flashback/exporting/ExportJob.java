@@ -752,8 +752,28 @@ public class ExportJob {
         minecraft.gui.setScreen(null);
     }
 
+    private int waitingAtTick = -1;
+
+    /**
+     * Whether this lightning bolt has to wait: it only shines for a few ticks, and those spent on getting the first
+     * frame after a cut ready are not in the film.
+     */
+    public boolean holdsLightning(net.minecraft.world.entity.LightningBolt bolt) {
+        ReplayServer replayServer = Flashback.getReplayServer();
+        return this.waitingAtTick >= 0 && replayServer != null && bolt.tickCount > replayServer.lightningAge(bolt.getId(), this.waitingAtTick);
+    }
+
     /** Lets the camera arrive where it looks from in the next recording and the terrain and entities there load. */
     private void waitForNextSegment(ReplayServer replayServer, int tick, boolean frozen) {
+        this.waitingAtTick = tick;
+        try {
+            this.waitForNextSegmentHoldingLightning(replayServer, tick, frozen);
+        } finally {
+            this.waitingAtTick = -1;
+        }
+    }
+
+    private void waitForNextSegmentHoldingLightning(ReplayServer replayServer, int tick, boolean frozen) {
         Minecraft minecraft = Minecraft.getInstance();
         for (int i = 0; i < 10; i++) {
             this.settings.editorState().applyKeyframes(new MinecraftKeyframeHandler(minecraft), (float)(this.settings.startTick() + this.currentTickDouble));
@@ -771,27 +791,7 @@ public class ExportJob {
             replayServer.jumpToTick = targetTick;
             replayServer.replayPaused = true;
             replayServer.sendFinishedServerTick.set(true);
-    private int waitingAtTick = -1;
 
-    /**
-     * Whether this lightning bolt has to wait: it only shines for a few ticks, and those spent on getting the first
-     * frame after a cut ready are not in the film.
-     */
-    public boolean holdsLightning(net.minecraft.world.entity.LightningBolt bolt) {
-        ReplayServer replayServer = Flashback.getReplayServer();
-        return this.waitingAtTick >= 0 && replayServer != null && bolt.tickCount > replayServer.lightningAge(bolt.getId(), this.waitingAtTick);
-    }
-
-
-        this.waitingAtTick = tick;
-        try {
-            this.waitForNextSegmentHoldingLightning(replayServer, tick, frozen);
-        } finally {
-            this.waitingAtTick = -1;
-        }
-    }
-
-    private void waitForNextSegmentHoldingLightning(ReplayServer replayServer, int tick, boolean frozen) {
             while (!this.finishedServerTick.compareAndExchange(true, false)) {
                 LockSupport.parkNanos("waiting for server thread", 100000L);
             }
