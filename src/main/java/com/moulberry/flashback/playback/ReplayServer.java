@@ -1581,7 +1581,7 @@ public class ReplayServer extends IntegratedServer {
             }
         }
 
-        if (!this.fastForwarding && (Flashback.EXPORT_JOB != null || viewerLed)) {
+        if (!this.fastForwarding && (Flashback.EXPORT_JOB != null || viewerLed || this.replayPaused)) {
             this.trackEntities();
         }
 

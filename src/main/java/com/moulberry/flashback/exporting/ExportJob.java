@@ -560,6 +560,12 @@ public class ExportJob {
                     start = System.nanoTime();
                     render(renderTarget, timer);
                     finishHiddenFrame();
+                    if (PerfectFrames.isMissingHeadSkins()) {
+                        // Heads that came into view just now: once more, with their own faces
+                        PerfectFrames.waitUntilFrameReady();
+                        render(renderTarget, timer);
+                        finishHiddenFrame();
+                    }
                     renderTimeNanos += System.nanoTime() - start;
 
                     // Capture audio if necessary
@@ -597,6 +603,12 @@ public class ExportJob {
                 start = System.nanoTime();
                 render(renderTarget, timer);
                 finishHiddenFrame();
+                if (PerfectFrames.isMissingHeadSkins()) {
+                    // Heads that came into view just now: once more, with their own faces
+                    PerfectFrames.waitUntilFrameReady();
+                    render(renderTarget, timer);
+                    finishHiddenFrame();
+                }
                 renderTimeNanos += System.nanoTime() - start;
 
                 // Capture audio if necessary

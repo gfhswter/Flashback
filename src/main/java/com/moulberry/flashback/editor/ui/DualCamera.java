@@ -173,7 +173,7 @@ public class DualCamera {
         }
 
         ReplayServer replayServer = Flashback.getReplayServer();
-        if (!replayServer.replayPaused && !FilmTerrain.isWorldThere(minecraft, capture.position.x, capture.position.z)) {
+        if (mayBringFreeCamera(minecraft, replayServer) && !FilmTerrain.isWorldThere(minecraft, capture.position.x, capture.position.z)) {
             // The world is only loaded around the free camera. From too far away the film would play in an empty sky
             player.snapTo(capture.position.x, capture.position.y, capture.position.z, player.getYRot(), player.getXRot());
             player.getInterpolation().cancel();
@@ -281,6 +281,29 @@ public class DualCamera {
             visuals.cameraShakeYFrequency = shakeYF;
             visuals.cameraShakeYAmplitude = shakeYA;
         }
+    }
+
+    // Paused, the free camera is brought to the shot once for each place on the timeline
+    private static int broughtAtTick = -1;
+    private static java.lang.ref.WeakReference<net.minecraft.client.multiplayer.ClientLevel> broughtInLevel = new java.lang.ref.WeakReference<>(null);
+
+    /**
+     * Whether the free camera may be taken to the render camera, when that one is somewhere the client has no world.
+     * While the film plays always. When it is paused only right after a jump: the shot would have no terrain and no
+     * characters, but then the user can fly wherever they like.
+     */
+    private static boolean mayBringFreeCamera(Minecraft minecraft, ReplayServer replayServer) {
+        if (!replayServer.replayPaused) {
+            broughtAtTick = -1;
+            return true;
+        }
+        int tick = TimelineWindow.getCursorTick();
+        if (replayServer.getReplayTick() != tick || broughtAtTick == tick && broughtInLevel.get() == minecraft.level) {
+            return false;
+        }
+        broughtAtTick = tick;
+        broughtInLevel = new java.lang.ref.WeakReference<>(minecraft.level);
+        return true;
     }
 
     private static class RenderCameraCapture implements KeyframeHandler {
