@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 public class FlashbackAudioManager {
 
@@ -61,6 +62,16 @@ public class FlashbackAudioManager {
         }
     }
 
+    /**
+     * The sound engine starts anew after every reload of the resource packs, and the channels of the old one are gone.
+     * A sound that is still wanted gets a new channel the next time it is played.
+     */
+    public static void forgetChannels() {
+        for (PlayingAudioInstance instance : instances) {
+            instance.channelHandle = null;
+        }
+    }
+
     private static class PlayingAudioInstance {
         private final FlashbackAudioBuffer audioBuffer;
         private ChannelAccess.ChannelHandle channelHandle;
@@ -73,11 +84,21 @@ public class FlashbackAudioManager {
         public PlayingAudioInstance(FlashbackAudioBuffer audioBuffer) {
             this.audioBuffer = audioBuffer;
         }
+
+        /** Nothing to do for a sound that got no channel, or whose channel went away with the old sound engine. */
+        private void onChannel(Consumer<Channel> action) {
+            ChannelAccess.ChannelHandle handle = this.channelHandle;
+            if (handle != null) {
+                handle.execute(action);
+            }
+        }
     }
 
     private static final float MAX_SPEED = 64f;
     private static final List<PlayingAudioInstance> instances = new ArrayList<>();
     private static boolean handling = false;
+    private static final int TRIES_BEFORE_MESSAGE = 30;
+    private static int triesWithoutChannel = 0;
     /** Seconds the sound is away from the tick the keyframes were read at: a cut may be drawn a moment off the clock. */
     private static float shift = 0.0f;
 
@@ -100,7 +121,7 @@ public class FlashbackAudioManager {
 
         for (PlayingAudioInstance instance : instances) {
             if (!instance.claimed) {
-                instance.channelHandle.execute(Channel::stop);
+                instance.onChannel(Channel::stop);
             }
             instance.claimed = false;
         }
@@ -136,9 +157,13 @@ public class FlashbackAudioManager {
             var handleFuture = channelAccess.createHandle(Library.Pool.STATIC);
             instance.channelHandle = handleFuture.join();
             if (instance.channelHandle == null) {
-                ReplayUI.setInfoOverlay("Unable to play audio: out of channels");
+                // Right after a reload the first try may fail, the next frame tries again
+                if (++triesWithoutChannel >= TRIES_BEFORE_MESSAGE) {
+                    ReplayUI.setInfoOverlay("Unable to play audio: out of channels");
+                }
                 return;
             }
+            triesWithoutChannel = 0;
             instance.channelHandle.execute(channel -> {
                 channel.setPitch(clampedSpeed);
                 channel.setVolume(1.0f);
@@ -229,7 +254,7 @@ public class FlashbackAudioManager {
         }
 
         for (PlayingAudioInstance instance : instances) {
-            instance.channelHandle.execute(Channel::stop);
+            instance.onChannel(Channel::stop);
         }
         instances.clear();
     }
@@ -240,7 +265,7 @@ public class FlashbackAudioManager {
         }
 
         for (PlayingAudioInstance instance : instances) {
-            instance.channelHandle.execute(Channel::pause);
+            instance.onChannel(Channel::pause);
         }
     }
 

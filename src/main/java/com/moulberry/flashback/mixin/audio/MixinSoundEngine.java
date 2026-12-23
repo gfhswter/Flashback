@@ -21,6 +21,7 @@ public class MixinSoundEngine {
 
     @Inject(method = "destroy", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/audio/Library;cleanup()V"))
     public void destroy(CallbackInfo ci) {
+        FlashbackAudioManager.forgetChannels();
         FlashbackAudioManager.invalidateLoadedBuffers();
     }
 
