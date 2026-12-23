@@ -157,10 +157,23 @@ public class EditorState {
         this.modCount += 1;
     }
 
+    /** Something in here may have changed that has nothing to do with the keyframes. The next autosave looks. */
+    public void markUnsaved() {
+        this.dirty = true;
+    }
+
+    private transient String lastSaved = null;
+
+    /** False when the file would say the same as the last time. Then there is nothing to write, and the backup stays what it is. */
+    boolean hasChangedSinceSave() {
+        return this.lastSaved == null || !this.lastSaved.equals(FlashbackGson.COMPRESSED.toJson(this, EditorState.class));
+    }
+
     public void save(Path path) {
         this.dirty = false;
 
         String serialized = FlashbackGson.COMPRESSED.toJson(this, EditorState.class);
+        this.lastSaved = serialized;
 
         try {
             Files.createDirectories(path.getParent());

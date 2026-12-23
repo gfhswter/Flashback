@@ -33,7 +33,12 @@ public class EditorStateManager {
             if (!current.dirty) {
                 lastSave = currentTime;
             } else if (currentTime < lastSave || currentTime - lastSave > AUTOSAVE_INTERVAL_MILLIS) {
-                save();
+                if (current.hasChangedSinceSave()) {
+                    save();
+                } else {
+                    current.dirty = false;
+                    lastSave = currentTime;
+                }
             }
         } finally {
             lock.unlock();

@@ -115,6 +115,11 @@ public class CustomImGuiImplGlfw {
     protected static final int glfwVersionCombined = GLFW_VERSION_MAJOR * 1000 + GLFW_VERSION_MINOR * 100 + GLFW_VERSION_REVISION;
     protected static final boolean glfwHawWindowTopmost = glfwVersionCombined >= 3200; // 3.2+ GLFW_FLOATING
     protected static final boolean glfwHasWindowHovered = glfwVersionCombined >= 3300; // 3.3+ GLFW_HOVERED
+    /** The panels keep their input to themselves. The game has to know of it, or it slows to 30 and later 10 fps as if nobody were there. */
+    private void userIsHere() {
+        Minecraft.getInstance().getFramerateLimitTracker().onInputReceived();
+    }
+
     protected static final boolean glfwHasWindowAlpha = glfwVersionCombined >= 3300; // 3.3+ glfwSetWindowOpacity
     protected static final boolean glfwHasPerMonitorDpi = glfwVersionCombined >= 3300; // 3.3+ glfwGetMonitorContentScale
     protected static final boolean glfwHasFocusWindow = glfwVersionCombined >= 3200; // 3.2+ glfwFocusWindow
@@ -470,6 +475,7 @@ public class CustomImGuiImplGlfw {
      */
     public void mouseButtonCallback(final long windowId, final int button, final int action, final int mods) {
         if (AsyncFileDialogs.hasDialog()) return;
+        this.userIsHere();
 
         if (!ReplayUI.isActive()) {
             if (this.prevUserCallbackMouseButton != null && windowId == this.mainWindowPtr) {
@@ -505,6 +511,7 @@ public class CustomImGuiImplGlfw {
      */
     public void scrollCallback(final long windowId, final double xOffset, final double yOffset) {
         if (AsyncFileDialogs.hasDialog()) return;
+        this.userIsHere();
 
         if (ReplayUI.isActive()) {
             var io = ReplayUI.getIO();
@@ -532,6 +539,7 @@ public class CustomImGuiImplGlfw {
      */
     public void keyCallback(final long windowId, int key, final int scancode, final int action, final int mods) {
         if (AsyncFileDialogs.hasDialog()) return;
+        this.userIsHere();
 
         if (key < GLFW_KEY_SPACE || key > GLFW_KEY_LAST) {
             if (this.prevUserCallbackKey != null && windowId == this.mainWindowPtr) this.prevUserCallbackKey.invoke(windowId, key, scancode, action, mods);
@@ -715,6 +723,7 @@ public class CustomImGuiImplGlfw {
 
     public void cursorPosCallback(final long windowId, final double xpos, final double ypos) {
         if (AsyncFileDialogs.hasDialog()) return;
+        this.userIsHere();
 
         this.rawMouseX = xpos;
         this.rawMouseY = ypos;

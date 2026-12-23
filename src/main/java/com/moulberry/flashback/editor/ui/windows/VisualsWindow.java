@@ -293,7 +293,11 @@ public class VisualsWindow {
                 }
             }
 
-            visuals.overrideWeatherMode = ImGuiHelper.enumCombo(I18n.get("flashback.weather"), visuals.overrideWeatherMode);
+            var weatherMode = ImGuiHelper.enumCombo(I18n.get("flashback.weather"), visuals.overrideWeatherMode);
+            if (weatherMode != visuals.overrideWeatherMode) {
+                visuals.overrideWeatherMode = weatherMode;
+                editorState.markDirty();
+            }
 
             ImGuiHelper.separatorWithText(I18n.get("flashback.other"));
 
@@ -321,10 +325,19 @@ public class VisualsWindow {
                 editorState.markDirty();
             }
 
-            visuals.sizing = ImGuiHelper.enumCombo(I18n.get("flashback.sizing"), visuals.sizing);
-            if (visuals.sizing == Sizing.CHANGE_ASPECT_RATIO) {
-                visuals.changeAspectRatio = ImGuiHelper.enumCombo(I18n.get("flashback.aspect"), visuals.changeAspectRatio);
+            Sizing sizing = ImGuiHelper.enumCombo(I18n.get("flashback.sizing"), visuals.sizing);
+            if (sizing != visuals.sizing) {
+                visuals.sizing = sizing;
                 editorState.markDirty();
+            }
+            if (visuals.sizing == Sizing.CHANGE_ASPECT_RATIO) {
+                // This runs in every frame: a change of the keyframes each time would have them worked out again and again
+                editorState.markUnsaved();
+                var aspectRatio = ImGuiHelper.enumCombo(I18n.get("flashback.aspect"), visuals.changeAspectRatio);
+                if (aspectRatio != visuals.changeAspectRatio) {
+                    visuals.changeAspectRatio = aspectRatio;
+                    editorState.markDirty();
+                }
             }
 
             if (!editorState.hideDuringExport.isEmpty()) {
@@ -337,6 +350,7 @@ public class VisualsWindow {
             if (replayServer.hasServerResourcePack) {
                 if (ImGui.checkbox(I18n.get("flashback.disable_server_resource_packs"), visuals.disableServerResourcePack)) {
                     visuals.disableServerResourcePack = !visuals.disableServerResourcePack;
+                    editorState.markDirty();
                 }
             }
         }

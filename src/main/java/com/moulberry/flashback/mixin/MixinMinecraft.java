@@ -211,6 +211,11 @@ public abstract class MixinMinecraft extends ReentrantBlockableEventLoop<Runnabl
 
         ReplayServer replayServer = Flashback.getReplayServer();
 
+        // Someone who watches the replay doesn't touch anything, and still wants all the frames
+        if (replayServer != null && !replayServer.replayPaused) {
+            Minecraft.getInstance().getFramerateLimitTracker().onInputReceived();
+        }
+
         boolean inReplay = replayServer != null;
         if (inReplay != inReplayLast) {
             inReplayLast = inReplay;
