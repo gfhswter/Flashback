@@ -303,15 +303,16 @@ public final class FilmTerrain {
         updates.clear();
         upload(minecraft);
 
-        // Those that were already on their way
+        // Those that were already on their way. Parts without all their neighbours are never built, there is nothing to wait for
+        SectionUpdateTracker tracker = ((AccessorLevelExtractor) minecraft.levelExtractor).flashback$getTracker();
         for (SectionRenderDispatcher.RenderSection section : minecraft.levelRenderer.visibleSections()) {
-            if (section.getSectionMesh() == CompiledSectionMesh.UNCOMPILED) {
+            if (section.getSectionMesh() == CompiledSectionMesh.UNCOMPILED && tracker.hasAllNeighbors(minecraft.level, section.getSectionNode())) {
                 waiting.add(section);
             }
         }
         long enough = Math.min(until, System.nanoTime() + 200_000_000L);
         while (waiting.removeIf(section -> section.getSectionMesh() != CompiledSectionMesh.UNCOMPILED) | !waiting.isEmpty()) {
-            if (System.nanoTime() > enough || minecraft.levelRenderer.hasRenderedAllSections() && waiting.size() <= 2 && idle(waiting, minecraft)) {
+            if (System.nanoTime() > enough) {
                 break;
             }
             LockSupport.parkNanos("building terrain", 300_000L);
@@ -328,17 +329,6 @@ public final class FilmTerrain {
                 // Not in time: the next frame goes on with it
             }
         }
-    }
-
-    /** Parts without all their neighbours are never built, there is nothing to wait for. */
-    private static boolean idle(List<SectionRenderDispatcher.RenderSection> waiting, Minecraft minecraft) {
-        SectionUpdateTracker tracker = ((AccessorLevelExtractor) minecraft.levelExtractor).flashback$getTracker();
-        for (SectionRenderDispatcher.RenderSection section : waiting) {
-            if (tracker.hasAllNeighbors(minecraft.level, section.getSectionNode())) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static void upload(Minecraft minecraft) {

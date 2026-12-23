@@ -91,6 +91,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.flag.FeatureFlagSet;
+import com.moulberry.flashback.exception.UnsupportedPacketException;
 import net.minecraft.world.food.FoodData;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
@@ -408,13 +409,46 @@ public class ReplayServer extends IntegratedServer {
             this.currentReplayReader.changeRegistryAccess(this.registryAccess());
         }
 
+        boolean switched = false;
         List<ServerPlayer> players = new ArrayList<>(this.getPlayerList().getPlayers());
         for (ServerPlayer player : players) {
             if (player instanceof ReplayPlayer) {
                 ((ServerGamePacketListenerImplExt)player.connection).flashback$switchToConfigWithTasks(initialPackets, configurationTasks);
+                this.awayViewers.add(player.connection);
+                this.viewersAwaySince = System.currentTimeMillis();
+            } else {
+                continue;
+            }
+            switched = true;
+        }
+        if (!switched) {
+            // The timeline went on to yet another recording before the viewer even left the world: only the last one counts
+            for (var connection : this.awayViewers) {
+                ((ServerGamePacketListenerImplExt)connection).flashback$changeConfigTasks(initialPackets, configurationTasks);
             }
         }
         this.replayViewers.clear();
+    }
+
+    /**
+     * Viewers whose game is being set up for a recording from another server. They are in no world meanwhile, and would
+     * never come back when the timeline moved on to another recording: they'd be told about the wrong one.
+     */
+    private final List<net.minecraft.server.network.ServerGamePacketListenerImpl> awayViewers = new ArrayList<>();
+    private long viewersAwaySince = 0;
+    private static final long MOST_AWAY_MILLIS = 20_000;
+
+    /** While true the timeline waits. An export moves the client by itself, it can't wait for it. */
+    private boolean isViewerAway() {
+        if (this.awayViewers.isEmpty() || Flashback.EXPORT_JOB != null) {
+            return false;
+        }
+        if (System.currentTimeMillis() - this.viewersAwaySince > MOST_AWAY_MILLIS) {
+            Flashback.LOGGER.warn("The viewer didn't come back from the change of recordings in time");
+            this.awayViewers.clear();
+            return false;
+        }
+        return true;
     }
 
     private final AtomicInteger newPlayerIds = new AtomicInteger(REPLAY_VIEWER_IDS_START);
@@ -441,6 +475,9 @@ public class ReplayServer extends IntegratedServer {
                     ((ConnectionExt)connection).flashback$setFilterUnnecessaryPackets();
                 }
                 super.placeNewPlayer(connection, serverPlayer, commonListenerCookie);
+                if (serverPlayer instanceof ReplayPlayer) {
+                    ReplayServer.this.awayViewers.clear();
+                }
             }
 
             @Override
@@ -666,7 +703,8 @@ public class ReplayServer extends IntegratedServer {
 
     public boolean isReadyForOverdub() {
         // A frozen world never catches up with the timeline, but it is a settled state to start a take from
-        return this.initializedWithSnapshot && (this.currentTick == this.targetTick || this.isFrozen) && this.jumpToTick < 0 && !this.isProcessingSnapshot;
+        return this.initializedWithSnapshot && (this.currentTick == this.targetTick || this.isFrozen) && this.jumpToTick < 0 && !this.isProcessingSnapshot
+            && this.awayViewers.isEmpty();
     }
 
     public void markOverdubPositionUpdate(Entity entity) {
@@ -885,8 +923,17 @@ public class ReplayServer extends IntegratedServer {
             return;
         }
 
-        packet.handle(this.gamePacketHandler);
+        try {
+            packet.handle(this.gamePacketHandler);
+        } catch (UnsupportedPacketException e) {
+            // One packet a replay has no use for is no reason to lose the whole recording
+            if (this.skippedPackets.add(packet.type().id().toString())) {
+                Flashback.LOGGER.warn("{}, the replay goes on without it", e.getMessage());
+            }
+        }
     }
+
+    private final java.util.Set<String> skippedPackets = new java.util.HashSet<>();
 
     public void handleCreateLocalPlayer(RegistryFriendlyByteBuf friendlyByteBuf) {
         this.configurationPacketHandler.flushPendingConfiguration();
@@ -1230,13 +1277,18 @@ public class ReplayServer extends IntegratedServer {
             this.loadingNextRecordingTicks -= 1;
         }
 
-        com.moulberry.flashback.overdub.OverdubGhosts.drive(this);
+        boolean viewerAway = this.isViewerAway();
+        if (!viewerAway) {
+            com.moulberry.flashback.overdub.OverdubGhosts.drive(this);
+        }
 
         // Update current tick
         boolean normalPlayback = false;
         boolean quietly = false;
         this.finishThisTick |= this.sendFinishedServerTick.getAndSet(false);
-        if (this.jumpToTick >= 0) {
+        if (viewerAway) {
+            // Stays where it is, a jump waits too
+        } else if (this.jumpToTick >= 0) {
             this.targetTick = this.jumpToTick;
             this.jumpToTick = -1;
             quietly = this.quietJump;
@@ -1294,7 +1346,7 @@ public class ReplayServer extends IntegratedServer {
         this.moveToTarget(booleanSupplier, normalPlayback, quietly);
         // Sampling the others before a take: as many steps as fit in this tick, so it takes what the computer needs
         long sampleUntil = System.nanoTime() + com.moulberry.flashback.overdub.OverdubGhosts.SAMPLE_BUDGET_NANOS;
-        while (com.moulberry.flashback.overdub.OverdubGhosts.keepSampling(this) && System.nanoTime() < sampleUntil) {
+        while (!this.isViewerAway() && com.moulberry.flashback.overdub.OverdubGhosts.keepSampling(this) && System.nanoTime() < sampleUntil) {
             com.moulberry.flashback.overdub.OverdubGhosts.drive(this);
             this.finishThisTick |= this.sendFinishedServerTick.getAndSet(false);
             if (this.jumpToTick < 0) break;
@@ -2020,7 +2072,7 @@ public class ReplayServer extends IntegratedServer {
     @Override
     public boolean haveTime() {
         // When jumping to a tick, we want to tick asap
-        return super.haveTime() && this.jumpToTick == -1;
+        return super.haveTime() && (this.jumpToTick == -1 || this.isViewerAway()) && !this.sendFinishedServerTick.get();
     }
 
     @Override

@@ -180,7 +180,7 @@ public final class ReviewMode {
         if (!server.replayPaused) current = null;
         if (++ticks % 20 == 0 && !ReviewStroke.isDrawing()) {
             // Claude may have answered meanwhile
-            if (notes.changedOnDisk() && !(minecraft.gui.screen() instanceof ReviewTextScreen)) notes = ReviewNotes.load(notes.project());
+            if (notes.settle() && notes.changedOnDisk() && !(minecraft.gui.screen() instanceof ReviewTextScreen)) notes = ReviewNotes.load(notes.project());
             EditorState editor = EditorStateManager.getCurrent();
             if (editor != null) shots = ReviewShots.of(editor, server.getTotalReplayTicks());
         }

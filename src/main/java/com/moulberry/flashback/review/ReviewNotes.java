@@ -37,6 +37,8 @@ public final class ReviewNotes {
 
     private transient UUID project;
     private transient long modified;
+    /** The last change is only here: the file could not be written. */
+    private transient boolean unsaved;
     /** Each note as it was when this and the file were last the same. */
     private transient Map<UUID, JsonObject> known = new HashMap<>();
 
@@ -55,9 +57,13 @@ public final class ReviewNotes {
         long modified = modified(file);
         if (modified != 0) {
             try {
-                result = GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), ReviewNotes.class);
+                result = GSON.fromJson(read(file), ReviewNotes.class);
                 if (result == null) throw new JsonParseException("empty file");
-            } catch (IOException | RuntimeException exception) {
+            } catch (IOException exception) {
+                // Somebody else holds it. The notes are there, so it is not taken for read: the next look tries again
+                Flashback.LOGGER.warn("Unable to read the notes in {} now", file, exception);
+                modified = -1;
+            } catch (RuntimeException exception) {
                 Flashback.LOGGER.error("Unable to read the notes in {}", file, exception);
                 result = null;
                 try {
@@ -72,6 +78,33 @@ public final class ReviewNotes {
         result.modified = modified;
         result.known = result.snapshot();
         return result;
+    }
+
+    private interface FileWork<T> {
+        T run() throws IOException;
+    }
+
+    /** On Windows a file that the app or Claude has open at this moment can't be read or replaced. It is soon over. */
+    private static <T> T patiently(FileWork<T> work) throws IOException {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return work.run();
+            } catch (java.nio.file.NoSuchFileException | AtomicMoveNotSupportedException exception) {
+                throw exception;
+            } catch (IOException exception) {
+                if (attempt >= 8) throw exception;
+                java.util.concurrent.locks.LockSupport.parkNanos("waiting for the file of the notes", 10_000_000L);
+            }
+        }
+    }
+
+    private static String read(Path file) throws IOException {
+        return patiently(() -> Files.readString(file, StandardCharsets.UTF_8));
+    }
+
+    /** Tries again what could not be saved. True when there is nothing left to save. */
+    boolean settle() {
+        return !this.unsaved || this.save();
     }
 
     private static long modified(Path file) {
@@ -106,7 +139,7 @@ public final class ReviewNotes {
         JsonObject disk = null;
         if (Files.exists(file)) {
             try {
-                disk = GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), JsonObject.class);
+                disk = GSON.fromJson(read(file), JsonObject.class);
             } catch (JsonParseException exception) {
                 // load() has put a damaged file aside
                 Flashback.LOGGER.warn("The notes in {} can't be read, they are written anew", file);
@@ -190,7 +223,8 @@ public final class ReviewNotes {
             temporary = Files.createTempFile(folder(), "notes-", ".tmp");
             Files.writeString(temporary, GSON.toJson(written), StandardCharsets.UTF_8);
             try {
-                Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                Path source = temporary;
+                patiently(() -> Files.move(source, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING));
             } catch (AtomicMoveNotSupportedException exception) {
                 Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
             }
@@ -198,8 +232,10 @@ public final class ReviewNotes {
             this.take(written);
             this.known = this.snapshot();
             COUNTS.remove(this.project);
+            this.unsaved = false;
             return true;
         } catch (IOException | RuntimeException exception) {
+            this.unsaved = true;
             Flashback.LOGGER.error("Unable to save the notes in {}", file, exception);
             return false;
         } finally {

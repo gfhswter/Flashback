@@ -78,10 +78,13 @@ public record FlashbackOverdubAnimation(int entityId, UUID entityUuid, boolean a
     };
 
     private static final Map<Integer, FlashbackOverdubAnimation> CLIENT_STATES = new LinkedHashMap<>();
+    /** Only for the tick the replay jumped to; the next animation of the character ends it. */
+    private static final Map<Integer, FlashbackActorEntrance> CLIENT_ENTRANCES = new java.util.HashMap<>();
     private static ClientLevel clientLevel;
 
     public static void registerType() {
         PayloadTypeRegistry.clientboundPlay().register(TYPE, STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(FlashbackActorEntrance.TYPE, FlashbackActorEntrance.STREAM_CODEC);
     }
 
     public static void registerClient() {
@@ -89,6 +92,7 @@ public record FlashbackOverdubAnimation(int entityId, UUID entityUuid, boolean a
         ClientPlayNetworking.registerGlobalReceiver(TYPE, (payload, context) -> {
             if (!Flashback.isInReplay()) return;
             updateClientLevel();
+            CLIENT_ENTRANCES.remove(payload.entityId);
             if (payload.authoritative) {
                 if (CLIENT_STATES.size() >= 8192 && !CLIENT_STATES.containsKey(payload.entityId)) {
                     CLIENT_STATES.remove(CLIENT_STATES.keySet().iterator().next());
@@ -99,8 +103,14 @@ public record FlashbackOverdubAnimation(int entityId, UUID entityUuid, boolean a
             }
             if (clientLevel != null) payload.applyIfMatching(clientLevel.getEntity(payload.entityId), false);
         });
+        ClientPlayNetworking.registerGlobalReceiver(FlashbackActorEntrance.TYPE, (payload, context) -> {
+            if (!Flashback.isInReplay()) return;
+            updateClientLevel();
+            CLIENT_ENTRANCES.put(payload.entityId(), payload);
+        });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             CLIENT_STATES.clear();
+            CLIENT_ENTRANCES.clear();
             clientLevel = null;
         });
     }
@@ -109,6 +119,7 @@ public record FlashbackOverdubAnimation(int entityId, UUID entityUuid, boolean a
         ClientLevel level = Minecraft.getInstance().level;
         if (clientLevel != level) {
             CLIENT_STATES.clear();
+            CLIENT_ENTRANCES.clear();
             clientLevel = level;
         }
     }
@@ -131,6 +142,8 @@ public record FlashbackOverdubAnimation(int entityId, UUID entityUuid, boolean a
         updateClientLevel();
         FlashbackOverdubAnimation state = CLIENT_STATES.get(entity.getId());
         if (state != null) state.applyIfMatching(entity, true);
+        FlashbackActorEntrance entrance = CLIENT_ENTRANCES.get(entity.getId());
+        if (entrance != null && entity instanceof LivingEntity living) entrance.apply(living);
     }
 
     private void applyIfMatching(Entity entity, boolean afterTick) {

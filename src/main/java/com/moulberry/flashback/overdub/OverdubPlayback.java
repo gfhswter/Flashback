@@ -90,6 +90,12 @@ public final class OverdubPlayback {
     private final Map<String, ResourceKey<net.minecraft.world.level.Level>> dimensions = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<BlockKey, BlockState> restoredBlocks = new LinkedHashMap<>();
     // What the viewers were last sent for each covered position, and the original block under it
+    private final com.google.common.collect.Multimap<ResourceKey<Level>, com.moulberry.flashback.packet.FlashbackActorEntrance> pendingEntrances =
+        com.google.common.collect.ArrayListMultimap.create();
+    /** The last answer of {@link #level}: thousands of blocks in a row ask for the same one. */
+    private @Nullable String levelName = null;
+    private @Nullable ServerLevel lastLevel = null;
+    private final Map<BlockKey, AppliedBlock> wantedBlocks = new LinkedHashMap<>();
     private final Map<BlockKey, BlockState> sentBlocks = new HashMap<>();
     private final Map<BlockKey, BlockState> lastOriginalStates = new HashMap<>();
     private int lastSyncedTick = Integer.MIN_VALUE;
@@ -219,6 +225,8 @@ public final class OverdubPlayback {
     public void beforeReplayActions() {
         long started = System.nanoTime();
         this.pendingAnimations.clear();
+        this.pendingEntrances.clear();
+        this.lastLevel = null;
         this.pendingReactions.clear();
         // The replay only sends positions that change: a character that was pushed goes back first
         for (Map.Entry<Entity, ReactionSnapshot> entry : this.reactedEntities.entrySet()) {
@@ -277,6 +285,7 @@ public final class OverdubPlayback {
     public void apply(int timelineTick) {
         long started = System.nanoTime();
         this.timelineTick = timelineTick;
+        this.lastLevel = null;
         Set<UUID> active = new HashSet<>();
         Set<UUID> hidden = new HashSet<>();
         List<OverdubTake.Reference> references = references(timelineTick);
@@ -323,6 +332,7 @@ public final class OverdubPlayback {
                 active.remove(reference.id);
             }
         }
+        placeBlocks();
         for (Map.Entry<UUID, LoadedTake> entry : this.loadedTakes.entrySet()) {
             if (!active.contains(entry.getKey())) entry.getValue().removeEntities();
         }
@@ -451,7 +461,12 @@ public final class OverdubPlayback {
             }
         }
         loaded.appliedBlocksTick = tick;
-        for (Map.Entry<BlockKey, AppliedBlock> entry : loaded.blocks.entrySet()) {
+        this.wantedBlocks.putAll(loaded.blocks);
+    }
+
+    /** Where several takes changed the same block the last one counts, and only that one is set. */
+    private void placeBlocks() {
+        for (Map.Entry<BlockKey, AppliedBlock> entry : this.wantedBlocks.entrySet()) {
             BlockKey key = entry.getKey();
             ServerLevel level = level(key.dimension());
             if (level == null) continue;
@@ -460,9 +475,14 @@ public final class OverdubPlayback {
             this.coveredBlocks.computeIfAbsent(level, ignored -> new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>()).put(key.position(), key);
             QuietBlock quiet = this.quietBlocks.remove(key);
             // Untouched by the replay since it came off: the world's light and heightmaps still describe this block
-            if (quiet != null && level.getBlockState(pos) == quiet.original()) writeQuietly(level, pos, quiet.overlay());
+            if (quiet != null && level.getBlockState(pos) == quiet.original()) {
+                writeQuietly(level, pos, quiet.overlay());
+                // Nearly every block of a take, on every tick: it is back, there is nothing else to change
+                if (quiet.overlay() == entry.getValue().state() && entry.getValue().blockEntity() == null) continue;
+            }
             setBlock(level, pos, entry.getValue().state(), entry.getValue().blockEntity());
         }
+        this.wantedBlocks.clear();
     }
 
     /** Blocks taken off quietly that no take put back: they change properly now, with their light and heightmaps. */
@@ -726,6 +746,15 @@ public final class OverdubPlayback {
         queueAnimation(player, true);
         boolean standIn = !loaded.actorIdentity.equals(loaded.take.actorUuid());
         boolean moved = loaded.lastActorTick != frame.tick(), oneTickOn = loaded.lastActorTick == frame.tick() - 1;
+        boolean exportBegins = Flashback.EXPORT_JOB != null && loaded.export != Flashback.EXPORT_JOB;
+        loaded.export = Flashback.EXPORT_JOB;
+        if (moved && !oneTickOn || exportBegins) {
+            loaded.entrance = ended ? null : OverdubEntrance.at(player.getId(), tick -> {
+                OverdubTake.Frame at = loaded.frameAt(tick);
+                return at == null || at.actor() == null ? null : loaded.tweak.actor(at.actor());
+            }, frame.tick());
+        } else if (moved) loaded.entrance = null;
+        if (loaded.entrance != null) this.pendingEntrances.put(level.dimension(), loaded.entrance);
         if (!standIn) syncCrack(loaded, level, ended ? null : loaded.events.crackAt(frame.tick()), moved && !oneTickOn);
         if (moved && !ended) playTotem(loaded, level, frame.tick(), oneTickOn, standIn);
         if (moved && oneTickOn && !ended && !standIn) {
@@ -1015,6 +1044,12 @@ public final class OverdubPlayback {
             sendAnimation(update.dimension(), update.packet());
             if (update.packet().authoritative()) this.activeAnimations.put(update.packet().entityId(), update);
         }
+        this.pendingEntrances.forEach((dimension, entrance) -> {
+            for (ServerPlayer viewer : this.server.getReplayViewers()) {
+                if (viewer.level().dimension() == dimension) ServerPlayNetworking.send(viewer, entrance);
+            }
+        });
+        this.pendingEntrances.clear();
     }
 
     private void sendAnimation(ResourceKey<Level> dimension, FlashbackOverdubAnimation packet) {
@@ -1074,6 +1109,13 @@ public final class OverdubPlayback {
 
     @Nullable
     private ServerLevel level(String dimension) {
+        if (this.lastLevel != null && dimension.equals(this.levelName)) return this.lastLevel;
+        this.levelName = dimension;
+        return this.lastLevel = findLevel(dimension);
+    }
+
+    @Nullable
+    private ServerLevel findLevel(String dimension) {
         // Asked for every overlay block on every tick: the name is parsed once
         ResourceKey<net.minecraft.world.level.Level> key = this.dimensions.computeIfAbsent(dimension, name -> {
             Identifier identifier = Identifier.tryParse(name);
@@ -1116,7 +1158,22 @@ public final class OverdubPlayback {
         return UUID.nameUUIDFromBytes(("flashback-overdub:" + take + ":" + original).getBytes(StandardCharsets.UTF_8));
     }
 
-    private record BlockKey(String dimension, long position) {}
+    private record BlockKey(String dimension, long position) {
+        BlockKey {
+            // One object for each name, so comparing two of them is quick
+            dimension = dimension.intern();
+        }
+
+        @Override
+        public int hashCode() {
+            return Long.hashCode(this.position * 0x9E3779B97F4A7C15L);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof BlockKey key && key.position == this.position && key.dimension.equals(this.dimension);
+        }
+    }
     private record BlockSnapshot(BlockState state, @Nullable CompoundTag blockEntity) {}
     private record AppliedBlock(BlockState state, @Nullable CompoundTag blockEntity) {}
     private record EntitySnapshot(CompoundTag data, List<SynchedEntityData.DataValue<?>> syncedData, float headYaw,
@@ -1371,6 +1428,10 @@ public final class OverdubPlayback {
             }
             return this.resting;
         }
+
+        /** How the character stands in the tick the replay jumped to, as long as it stays there. */
+        private @Nullable com.moulberry.flashback.packet.FlashbackActorEntrance entrance = null;
+        private @Nullable Object export = null;
 
         @Nullable OverdubTake.Frame frameAt(int tick) {
             // Frames are consecutive from zero

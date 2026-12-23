@@ -51,6 +51,14 @@ public abstract class MixinServerGamePacketListenerImpl extends ServerCommonPack
         this.pendingTasks = tasks;
     }
 
+    @Override
+    public void flashback$changeConfigTasks(List<Packet<? super ClientConfigurationPacketListener>> initialPackets, List<ConfigurationTask> tasks) {
+        if (this.pendingTasks != null) {
+            this.pendingConfigurationPackets = initialPackets;
+            this.pendingTasks = tasks;
+        }
+    }
+
     @Inject(method = "switchToConfig", at = @At("HEAD"))
     public void switchToConfig(CallbackInfo ci) {
         this.pendingConfigurationPackets = null;

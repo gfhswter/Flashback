@@ -154,6 +154,7 @@ public class ReplayUI {
             } catch (IOException ignored) {}
         }
 
+        ImGuiNatives.prepare();
         long oldImGuiContext = ImGui.getCurrentContext().ptr;
         imGuiContext = new ImGuiContext(ImGui.createContext().ptr);
         ImGui.setCurrentContext(imGuiContext);

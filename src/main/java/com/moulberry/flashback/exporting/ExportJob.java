@@ -99,6 +99,9 @@ public class ExportJob {
     private double currentTickDouble = 0.0;
 
     private double audioSamples = 0.0;
+    private volatile Thread waitingForServer = null;
+    private long settleTimeNanos = 0;
+    private int settledCuts = 0;
 
     private final AtomicBoolean finishedServerTick = new AtomicBoolean(false);
 
@@ -118,6 +121,7 @@ public class ExportJob {
 
     public void onFinishedServerTick() {
         this.finishedServerTick.set(true);
+        LockSupport.unpark(this.waitingForServer);
     }
 
     public boolean shouldChangeFramebufferSize() {
@@ -178,6 +182,7 @@ public class ExportJob {
     private record TempFileInfo(String name, Path file, Path folder) {}
 
     public void run() {
+        com.moulberry.flashback.utils.ShortWaits.allow();
         ReplayServer replayServer = Flashback.getReplayServer();
         if (this.running || replayServer == null) {
             throw new IllegalStateException("run() called twice");
@@ -429,6 +434,7 @@ public class ExportJob {
 
             // The next recording of a project starts: everything in it has to be there from its first frame
             boolean segmentChanged = false;
+            long settleStart = System.nanoTime();
             int segment = replayServer.getSegmentShownAt(targetServerTick);
             if (segment != lastSegment || overCut) {
                 // The same after a part that is trimmed away: nobody may be seen sliding to where they are now
@@ -436,6 +442,7 @@ public class ExportJob {
                 segmentChanged = true;
                 this.waitForNextSegment(replayServer, targetServerTick, frozen);
             }
+            settleStart = System.nanoTime() - settleStart;
 
             this.updateClientFreeze(frozen);
 
@@ -465,6 +472,7 @@ public class ExportJob {
                 }
             }
 
+            settleStart = System.nanoTime() - settleStart;
             long pauseScreenStart = System.currentTimeMillis();
             int additionalDummyFrames = this.extraDummyFrames;
             if (warmUp) {
@@ -527,6 +535,9 @@ public class ExportJob {
                 timer.deltaTickResidual = (float) partialClientTick;
                 timer.pausedDeltaTickResidual = (float) partialClientTick;
             }
+
+            settleTimeNanos += System.nanoTime() - settleStart;
+            settledCuts += segmentChanged ? 1 : 0;
 
             RenderTarget renderTarget = Minecraft.getInstance().gameRenderer.mainRenderTarget();
 
@@ -654,6 +665,11 @@ public class ExportJob {
             String progress = "Finalizing video (" + info + ")... " + time/1000 + "s";
             finishFrameFinal(Minecraft.getInstance().gameRenderer.mainRenderTarget(), progress, false);
         });
+
+        Flashback.LOGGER.info("Exported {} frames in {} ms: server {}, client {}, {} cuts {}, render {}, encode {}, finishing {} ms",
+            this.writtenFrames, System.currentTimeMillis() - this.renderStartTime, serverTickTimeNanos / 1_000_000, clientTickTimeNanos / 1_000_000,
+            this.settledCuts, this.settleTimeNanos / 1_000_000, renderTimeNanos / 1_000_000, encodeTimeNanos / 1_000_000,
+            System.currentTimeMillis() - finishStart);
     }
 
     public void tryDepthDownload() {
@@ -758,6 +774,10 @@ public class ExportJob {
             // Ensured replay server is paused at startTick
             this.setServerTickAndWait(replayServer, this.settings.startTick(), true);
             this.runClientTick(false);
+        } else {
+            // Already there, but perhaps standing still for a while: the characters take up their step again
+            this.setServerTickAndWait(replayServer, this.settings.startTick(), true);
+            this.runClientTick(false);
         }
 
         // Remove screen
@@ -803,6 +823,8 @@ public class ExportJob {
             replayServer.jumpToTick = targetTick;
             replayServer.replayPaused = true;
             replayServer.sendFinishedServerTick.set(true);
+            this.waitingForServer = Thread.currentThread();
+            LockSupport.unpark(replayServer.getRunningThread());
 
             while (!this.finishedServerTick.compareAndExchange(true, false)) {
                 LockSupport.parkNanos("waiting for server thread", 100000L);

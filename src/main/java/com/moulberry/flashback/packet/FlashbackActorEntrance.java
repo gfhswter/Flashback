@@ -1,0 +1,87 @@
+package com.moulberry.flashback.packet;
+
+import com.moulberry.flashback.Flashback;
+import com.moulberry.flashback.mixin.overdub.WalkAnimationStateAccessor;
+import com.moulberry.flashback.playback.ReplayServer;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.world.entity.LivingEntity;
+
+/** How the character of a take stands in the first tick after a jump on the timeline: in the middle of its step. */
+public record FlashbackActorEntrance(int entityId, double x, double y, double z, double oldX, double oldY, double oldZ,
+                                     float yaw, float pitch, float oldYaw, float oldPitch, float head, float oldHead,
+                                     float body, float oldBody, float walked, float speed, float oldSpeed) implements CustomPacketPayload {
+
+    public static final Type<FlashbackActorEntrance> TYPE = new Type<>(Flashback.createIdentifier("actor_entrance"));
+    public static final StreamCodec<FriendlyByteBuf, FlashbackActorEntrance> STREAM_CODEC = new StreamCodec<>() {
+        @Override
+        public FlashbackActorEntrance decode(FriendlyByteBuf buffer) {
+            return new FlashbackActorEntrance(buffer.readVarInt(), buffer.readDouble(), buffer.readDouble(), buffer.readDouble(),
+                buffer.readDouble(), buffer.readDouble(), buffer.readDouble(), buffer.readFloat(), buffer.readFloat(), buffer.readFloat(),
+                buffer.readFloat(), buffer.readFloat(), buffer.readFloat(), buffer.readFloat(), buffer.readFloat(), buffer.readFloat(),
+                buffer.readFloat(), buffer.readFloat());
+        }
+
+        @Override
+        public void encode(FriendlyByteBuf buffer, FlashbackActorEntrance value) {
+            buffer.writeVarInt(value.entityId);
+            buffer.writeDouble(value.x);
+            buffer.writeDouble(value.y);
+            buffer.writeDouble(value.z);
+            buffer.writeDouble(value.oldX);
+            buffer.writeDouble(value.oldY);
+            buffer.writeDouble(value.oldZ);
+            buffer.writeFloat(value.yaw);
+            buffer.writeFloat(value.pitch);
+            buffer.writeFloat(value.oldYaw);
+            buffer.writeFloat(value.oldPitch);
+            buffer.writeFloat(value.head);
+            buffer.writeFloat(value.oldHead);
+            buffer.writeFloat(value.body);
+            buffer.writeFloat(value.oldBody);
+            buffer.writeFloat(value.walked);
+            buffer.writeFloat(value.speed);
+            buffer.writeFloat(value.oldSpeed);
+        }
+    };
+
+    /** After the client simulated the entity, which can only make it stand still or move to where it already should be. */
+    void apply(LivingEntity entity) {
+        if (entity.isPassenger()) {
+            return;
+        }
+        WalkAnimationStateAccessor walk = (WalkAnimationStateAccessor) (Object) entity.walkAnimation;
+        walk.flashback$setPreviousSpeed(this.oldSpeed);
+        walk.flashback$setSpeed(this.speed);
+        walk.flashback$setPosition(this.walked);
+
+        ReplayServer replay = Flashback.getReplayServer();
+        if (replay != null && replay.replayPaused && !Flashback.isExporting()) {
+            // Someone looks at exactly this tick: the character is where the take has it, as before
+            return;
+        }
+        entity.snapTo(this.x, this.y, this.z, this.yaw, this.pitch);
+        var interpolation = entity.getInterpolation();
+        if (interpolation != null) {
+            interpolation.cancel();
+        }
+        entity.lerpHeadSteps = 0;
+        entity.setYHeadRot(this.head);
+        entity.setYBodyRot(this.body);
+        entity.xo = entity.xOld = this.oldX;
+        entity.yo = entity.yOld = this.oldY;
+        entity.zo = entity.zOld = this.oldZ;
+        // The frames blend from the old pose to this one, so the two may not be a whole turn apart
+        entity.yRotO = this.yaw - net.minecraft.util.Mth.wrapDegrees(this.yaw - this.oldYaw);
+        entity.xRotO = this.oldPitch;
+        entity.yHeadRotO = this.head - net.minecraft.util.Mth.wrapDegrees(this.head - this.oldHead);
+        entity.yBodyRotO = this.body - net.minecraft.util.Mth.wrapDegrees(this.body - this.oldBody);
+    }
+
+    @Override
+    public Type<? extends CustomPacketPayload> type() {
+        return TYPE;
+    }
+
+}

@@ -65,7 +65,7 @@ public class AsyncReplaySaver {
         this.recordFolder = TempFolderProvider.createTemp(TempFolderProvider.TempFolderType.RECORDING, UUID.randomUUID());
 
         ReplayWriter replayWriter = new ReplayWriter(registryAccess);
-        new Thread(() -> {
+        Thread thread = new Thread(() -> {
             while (true) {
                 try {
                     Consumer<ReplayWriter> task = this.tasks.poll(10, TimeUnit.MILLISECONDS);
@@ -91,7 +91,10 @@ public class AsyncReplaySaver {
                     return;
                 }
             }
-        }).start();
+        }, "Flashback recording writer");
+        // A game closed in the middle of a take has nobody left to finish it: it must not stay open because of this
+        thread.setDaemon(true);
+        thread.start();
     }
 
     public void submit(Consumer<ReplayWriter> consumer) {
