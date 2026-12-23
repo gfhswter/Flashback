@@ -14,6 +14,8 @@ import java.util.function.IntFunction;
  */
 final class OverdubEntrance {
 
+    /** In how many ticks the client brings an animal or a character to its newest position. */
+    static final int GLIDE = 3;
     /** Long enough for the speed of the legs and the turn of the body to have settled. */
     private static final int STEPS = 40;
     /** Further than this in one tick isn't a step. */
@@ -46,8 +48,9 @@ final class OverdubEntrance {
     /**
      * @param frames where it was in each tick, null when it wasn't there
      * @param mob    a mob walks where its body points, a player's body turns after its steps
+     * @param glide  in how many ticks the client brings it to its newest position
      */
-    static FlashbackActorEntrance at(int entityId, IntFunction<Place> frames, int tick, boolean mob) {
+    static FlashbackActorEntrance at(int entityId, IntFunction<Place> frames, int tick, boolean mob, int glide) {
         Walker now = null;
         Walker before = null;
         for (int i = firstTick(tick); i <= tick; i++) {
@@ -60,7 +63,7 @@ final class OverdubEntrance {
                 now = new Walker(frame);
             }
             before = now;
-            now = now.step(frame, mob);
+            now = now.step(frame, mob, glide);
         }
         if (now == null) {
             return null;
@@ -80,14 +83,14 @@ final class OverdubEntrance {
             return Mth.square(frame.x() - this.x) + Mth.square(frame.y() - this.y) + Mth.square(frame.z() - this.z);
         }
 
-        /** One client tick: a third of the way to the newest position, and the legs and the body after it. */
-        Walker step(Place frame, boolean mob) {
-            double x = Mth.lerp(1 / 3.0, this.x, frame.x());
-            double y = Mth.lerp(1 / 3.0, this.y, frame.y());
-            double z = Mth.lerp(1 / 3.0, this.z, frame.z());
-            float yaw = this.yaw + Mth.wrapDegrees(frame.yaw() - this.yaw) / 3;
-            float pitch = Mth.lerp(1 / 3f, this.pitch, frame.pitch());
-            float head = this.head + Mth.wrapDegrees(frame.head() - this.head) / 3;
+        /** One client tick: a part of the way to the newest position, and the legs and the body after it. */
+        Walker step(Place frame, boolean mob, int glide) {
+            double x = Mth.lerp(1.0 / glide, this.x, frame.x());
+            double y = Mth.lerp(1.0 / glide, this.y, frame.y());
+            double z = Mth.lerp(1.0 / glide, this.z, frame.z());
+            float yaw = this.yaw + Mth.wrapDegrees(frame.yaw() - this.yaw) / glide;
+            float pitch = Mth.lerp(1f / glide, this.pitch, frame.pitch());
+            float head = this.head + Mth.wrapDegrees(frame.head() - this.head) / glide;
 
             double dx = x - this.x;
             double dz = z - this.z;

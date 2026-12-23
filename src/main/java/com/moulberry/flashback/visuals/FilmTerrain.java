@@ -2,6 +2,7 @@ package com.moulberry.flashback.visuals;
 
 import com.moulberry.flashback.Flashback;
 import com.moulberry.flashback.editor.ui.DualCamera;
+import com.moulberry.flashback.ext.RenderSectionExt;
 import com.moulberry.flashback.mixin.terrain.AccessorLevelExtractor;
 import com.moulberry.flashback.mixin.terrain.AccessorLevelRenderer;
 import com.moulberry.flashback.mixin.terrain.AccessorSectionOcclusionGraph;
@@ -20,6 +21,7 @@ import net.minecraft.client.renderer.state.level.ChunkLoadingRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.client.renderer.state.level.SectionUpdateRenderState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ClientboundLightUpdatePacket;
 import net.minecraft.util.Mth;
 
 import java.util.ArrayList;
@@ -41,10 +43,11 @@ import java.util.concurrent.locks.LockSupport;
 public final class FilmTerrain {
 
     /** So many parts are built right here. More of them are faster in the background, on all cores. */
-    private static final int BUILT_AT_ONCE = 24;
+    private static final int BUILT_AT_ONCE = 3;
     private static final long LIVE_NANOS = 60_000_000L;
     private static final long EXPORT_NANOS = 10_000_000_000L;
     private static final long LIGHT_QUIET_NANOS = 300_000_000L;
+    private static final long LIGHT_QUIET_ALL_THERE_NANOS = 60_000_000L;
     private static final long LIGHT_MAX_NANOS = 1_500_000_000L;
 
     private record View(ViewArea area, SectionOcclusionGraph graph, ObjectArrayList<SectionRenderDispatcher.RenderSection> visible,
@@ -73,12 +76,13 @@ public final class FilmTerrain {
      * The light of a recording reaches the client from the light thread of the server, a few hundred milliseconds
      * after the chunks it belongs to. Live that is a blink. In a video the first frames of the shot were drawn with the
      * light the client worked out itself, and then the terrain changed. The first frame after a cut takes in what
-     * comes until nothing more comes for a while.
+     * comes until nothing more comes for a while: a short one when the server has sent all it had and all of it is here.
      */
     private static void waitForLight(Minecraft minecraft) {
         ClientLevel startLevel = minecraft.level;
         long start = System.nanoTime();
         long lastLight = start;
+        ReplayServer server = Flashback.getReplayServer();
         while (System.nanoTime() - start < LIGHT_MAX_NANOS && minecraft.level == startLevel) {
             int before = startLevel.lightUpdateQueue.size();
             minecraft.packetProcessor().processQueuedPackets();
@@ -91,10 +95,26 @@ public final class FilmTerrain {
             while (!startLevel.lightUpdateQueue.isEmpty() && System.nanoTime() - start < LIGHT_MAX_NANOS) {
                 startLevel.update();
             }
-            if (System.nanoTime() - lastLight > LIGHT_QUIET_NANOS) {
+            long quiet = System.nanoTime() - lastLight;
+            if (quiet > LIGHT_QUIET_ALL_THERE_NANOS && server != null && server.isLightThere()) {
+                return;
+            }
+            if (quiet > LIGHT_QUIET_NANOS) {
+                if (server != null && server.lightOnItsWay.get() <= 0) {
+                    // What still seems to be missing got lost while the viewer changed worlds
+                    server.lightSent.clear();
+                }
                 return;
             }
             LockSupport.parkNanos("waiting for the light of the recording", 2_000_000L);
+        }
+    }
+
+    /** The client took in light. */
+    public static void lightCame(ClientboundLightUpdatePacket packet) {
+        ReplayServer server = Flashback.getReplayServer();
+        if (server != null) {
+            server.lightSent.remove(packet);
         }
     }
 
@@ -284,6 +304,7 @@ public final class FilmTerrain {
         }
 
         List<SectionRenderDispatcher.RenderSection> waiting = new ArrayList<>();
+        List<SectionRenderDispatcher.RenderSection> rebuilt = new ArrayList<>();
         List<SectionUpdateRenderState> updates = state.sectionUpdateRenderStates;
         for (SectionUpdateRenderState update : updates) {
             SectionRenderDispatcher.RenderSection section =
@@ -293,9 +314,9 @@ public final class FilmTerrain {
             }
             section.setFadeDuration(0L);
             section.setWasPreviouslyEmpty(false);
-            if (updates.size() > BUILT_AT_ONCE && section.getSectionMesh() == CompiledSectionMesh.UNCOMPILED) {
+            if (updates.size() > BUILT_AT_ONCE) {
                 section.compileAsync(update.region());
-                waiting.add(section);
+                (section.getSectionMesh() == CompiledSectionMesh.UNCOMPILED ? waiting : rebuilt).add(section);
             } else {
                 section.compileSync(update.region());
             }
@@ -318,6 +339,16 @@ public final class FilmTerrain {
             LockSupport.parkNanos("building terrain", 300_000L);
             upload(minecraft);
         }
+
+        // These have a picture already, the one from before the change: nobody notices later that it is an old one
+        while (rebuilt.removeIf(section -> !((RenderSectionExt) section).flashback$isBeingBuilt()) | !rebuilt.isEmpty()) {
+            if (System.nanoTime() > until) {
+                break;
+            }
+            LockSupport.parkNanos("building changed terrain", 300_000L);
+            upload(minecraft);
+        }
+        upload(minecraft);
 
         SectionOcclusionGraph graph = minecraft.levelRenderer.sectionOcclusionGraph();
         graph.update(camera, fov(minecraft), state.chunkLoadingRenderState);

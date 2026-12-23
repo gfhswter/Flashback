@@ -657,9 +657,13 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
 
         // The light thread mustn't ask for the chunk itself: it waits for the server thread then, and once the replay is
         // closed nobody answers. It would wait for good and keep the whole server with its world in memory.
+        this.replayServer.lightOnItsWay.incrementAndGet();
         ((ThreadedLevelLightEngineExt)levelLightEngine).flashback$submitPost(x, z, () -> {
             // Runs later: leaving a take or closing the replay can remove the level before that
-            if (this.level() == null) return;
+            if (this.level() == null) {
+                this.replayServer.lightOnItsWay.decrementAndGet();
+                return;
+            }
 
             // Initialize light
             ((ThreadedLevelLightEngine)levelLightEngine).initializeLight(chunkAccess, true).thenRun(() -> {
@@ -670,10 +674,11 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
                 var lightPacket = new ClientboundLightUpdatePacket(chunkPos, levelLightEngine, null, null);
                 for (ServerPlayer serverPlayer : this.replayServer.getReplayViewers()) {
                     if (serverPlayer.getChunkTrackingView().contains(chunkPos)) {
+                        this.replayServer.lightSent.add(lightPacket);
                         serverPlayer.connection.send(lightPacket);
                     }
                 }
-            });
+            }).whenComplete((nothing, error) -> this.replayServer.lightOnItsWay.decrementAndGet());
         });
     }
 

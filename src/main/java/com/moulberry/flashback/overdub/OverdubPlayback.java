@@ -1041,12 +1041,21 @@ public final class OverdubPlayback {
         }
     }
 
-    /** The same for the horse under a character and every other animal or monster of the take. */
+    /**
+     * The same for the horse under a character and every other animal or monster of the take, and for a display that
+     * glides: a character may sit on it, and would stand still for a tick while the horse beside it already walks.
+     */
     private void sendEntityEntrances(LoadedTake loaded) {
         boolean exportBegins = Flashback.EXPORT_JOB != null && loaded.entitiesExport != Flashback.EXPORT_JOB;
         loaded.entitiesExport = Flashback.EXPORT_JOB;
         int tick = loaded.lastEntitiesTick, shown = loaded.shownEntitiesTick;
         loaded.shownEntitiesTick = tick;
+        if (exportBegins || tick != shown) {
+            for (Entity display : loaded.enteredDisplays) {
+                send((ServerLevel) display.level(), ServerPlayNetworking.createClientboundPacket(FlashbackOverdubAnimation.endOfEntrance(display)));
+            }
+            loaded.enteredDisplays = List.of();
+        }
         if (exportBegins || tick != shown && tick != shown + 1) {
             loaded.entityEntrances = tick < 0 || loaded.entitiesEnded ? List.of() : entityEntrances(loaded, tick);
         } else if (tick != shown) {
@@ -1062,27 +1071,37 @@ public final class OverdubPlayback {
     private static List<Map.Entry<ResourceKey<Level>, com.moulberry.flashback.packet.FlashbackActorEntrance>> entityEntrances(LoadedTake loaded, int tick) {
         Map<UUID, Entity> walkers = new HashMap<>();
         loaded.entities.forEach((uuid, entity) -> {
-            if (entity instanceof net.minecraft.world.entity.LivingEntity && !entity.isRemoved()) walkers.put(uuid, entity);
+            if ((entity instanceof net.minecraft.world.entity.LivingEntity || entity instanceof net.minecraft.world.entity.Display) && !entity.isRemoved()) walkers.put(uuid, entity);
         });
         if (walkers.isEmpty()) return List.of();
         int first = OverdubEntrance.firstTick(tick);
         Map<UUID, OverdubEntrance.Place[]> places = new HashMap<>();
+        Map<UUID, Integer> glides = new HashMap<>();
         for (int i = first; i <= tick; i++) {
             OverdubTake.Frame frame = loaded.frameAt(i);
             if (frame == null) continue;
             for (OverdubTake.EntityFrame entity : frame.entities()) {
                 if (!walkers.containsKey(entity.uuid())) continue;
+                glides.put(entity.uuid(), walkers.get(entity.uuid()) instanceof net.minecraft.world.entity.Display
+                    ? entity.data().getIntOr("teleport_duration", 0) : OverdubEntrance.GLIDE);
                 Fate fate = loaded.fates.get(entity.uuid());
                 places.computeIfAbsent(entity.uuid(), uuid -> new OverdubEntrance.Place[tick - first + 1])[i - first] = OverdubEntrance.Place.of(
                     loaded.tweak.entity(entity.data(), fate == null ? null : fate.first, fate == null ? null : fate.last));
             }
         }
         List<Map.Entry<ResourceKey<Level>, com.moulberry.flashback.packet.FlashbackActorEntrance>> result = new ArrayList<>();
+        List<Entity> displays = new ArrayList<>();
         places.forEach((uuid, of) -> {
             Entity entity = walkers.get(uuid);
-            var entrance = OverdubEntrance.at(entity.getId(), i -> of[i - first], tick, true);
-            if (entrance != null) result.add(Map.entry(entity.level().dimension(), entrance));
+            int glide = glides.get(uuid);
+            // A display that doesn't glide jumps from place to place
+            if (glide <= 0) return;
+            var entrance = OverdubEntrance.at(entity.getId(), i -> of[i - first], tick, true, glide);
+            if (entrance == null) return;
+            result.add(Map.entry(entity.level().dimension(), entrance));
+            if (entity instanceof net.minecraft.world.entity.Display) displays.add(entity);
         });
+        loaded.enteredDisplays = displays;
         return result;
     }
 
@@ -1107,7 +1126,7 @@ public final class OverdubPlayback {
             loaded.entrance = OverdubEntrance.at(player.getId(), i -> {
                 OverdubTake.Frame at = loaded.frameAt(i);
                 return at == null || at.actor() == null ? null : OverdubEntrance.Place.of(loaded.tweak.actor(at.actor()));
-            }, tick, false);
+            }, tick, false, OverdubEntrance.GLIDE);
         } else if (tick != shown) {
             loaded.entrance = null;
         }
@@ -1387,6 +1406,7 @@ public final class OverdubPlayback {
         boolean entitiesEnded = false;
         private @Nullable Object entitiesExport = null;
         List<Map.Entry<ResourceKey<Level>, com.moulberry.flashback.packet.FlashbackActorEntrance>> entityEntrances = List.of();
+        List<Entity> enteredDisplays = List.of();
         int lastReactionTick = -1;
         int lastEntitiesTick = -1;
         OverdubTweak tweak = OverdubTweak.NONE;

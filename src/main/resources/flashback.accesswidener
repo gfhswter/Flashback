@@ -1,5 +1,10 @@
 classTweaker v1 official
 
+# Terrain of the film
+accessible class net/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection$CompileTask
+accessible field net/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection$SectionTask isCompleted Ljava/util/concurrent/atomic/AtomicBoolean;
+accessible field net/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection$SectionTask isCancelled Ljava/util/concurrent/atomic/AtomicBoolean;
+
 # Options
 accessible class net/minecraft/client/OptionInstance$IntRangeBase
 accessible field net/minecraft/client/renderer/texture/SpriteContents originalImage Lcom/mojang/blaze3d/platform/NativeImage;

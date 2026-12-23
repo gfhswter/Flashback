@@ -48,14 +48,16 @@ public record FlashbackActorEntrance(int entityId, double x, double y, double z,
     };
 
     /** After the client simulated the entity, which can only make it stand still or move to where it already should be. */
-    void apply(LivingEntity entity) {
+    void apply(Entity entity) {
         if (entity.isPassenger()) {
             return;
         }
-        WalkAnimationStateAccessor walk = (WalkAnimationStateAccessor) (Object) entity.walkAnimation;
-        walk.flashback$setPreviousSpeed(this.oldSpeed);
-        walk.flashback$setSpeed(this.speed);
-        walk.flashback$setPosition(this.walked);
+        if (entity instanceof LivingEntity living) {
+            WalkAnimationStateAccessor walk = (WalkAnimationStateAccessor) (Object) living.walkAnimation;
+            walk.flashback$setPreviousSpeed(this.oldSpeed);
+            walk.flashback$setSpeed(this.speed);
+            walk.flashback$setPosition(this.walked);
+        }
 
         ReplayServer replay = Flashback.getReplayServer();
         if (replay != null && replay.replayPaused && !Flashback.isExporting()) {
@@ -67,17 +69,19 @@ public record FlashbackActorEntrance(int entityId, double x, double y, double z,
         if (interpolation != null) {
             interpolation.cancel();
         }
-        entity.lerpHeadSteps = 0;
-        entity.setYHeadRot(this.head);
-        entity.setYBodyRot(this.body);
         entity.xo = entity.xOld = this.oldX;
         entity.yo = entity.yOld = this.oldY;
         entity.zo = entity.zOld = this.oldZ;
         // The frames blend from the old pose to this one, so the two may not be a whole turn apart
         entity.yRotO = this.yaw - net.minecraft.util.Mth.wrapDegrees(this.yaw - this.oldYaw);
         entity.xRotO = this.oldPitch;
-        entity.yHeadRotO = this.head - net.minecraft.util.Mth.wrapDegrees(this.head - this.oldHead);
-        entity.yBodyRotO = this.body - net.minecraft.util.Mth.wrapDegrees(this.body - this.oldBody);
+        if (entity instanceof LivingEntity living) {
+            living.lerpHeadSteps = 0;
+            living.setYHeadRot(this.head);
+            living.setYBodyRot(this.body);
+            living.yHeadRotO = this.head - net.minecraft.util.Mth.wrapDegrees(this.head - this.oldHead);
+            living.yBodyRotO = this.body - net.minecraft.util.Mth.wrapDegrees(this.body - this.oldBody);
+        }
         takeRiders(entity);
     }
 

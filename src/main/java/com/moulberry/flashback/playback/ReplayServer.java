@@ -221,6 +221,16 @@ public class ReplayServer extends IntegratedServer {
      * passed quietly, as when the timeline is clicked, instead of being played into the film all at once.
      */
     public volatile boolean quietJump = false;
+    /** Chunks whose light the light thread still works on. It is sent to the viewers when it is done. */
+    public final java.util.concurrent.atomic.AtomicInteger lightOnItsWay = new java.util.concurrent.atomic.AtomicInteger();
+    /** What was sent and not taken in yet. The packets go through memory: the client gets the same objects. */
+    public final java.util.Set<net.minecraft.network.protocol.Packet<?>> lightSent =
+        java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+
+    /** Whether all the light of the recording is with the viewers. */
+    public boolean isLightThere() {
+        return this.lightOnItsWay.get() <= 0 && this.lightSent.isEmpty();
+    }
     /**
      * Counts down after playback arrived at another recording of the project. The loading screens the game shows then
      * pause it for a moment, which must not stop a playback that was running.

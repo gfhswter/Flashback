@@ -25,6 +25,7 @@ import com.moulberry.flashback.keyframe.handler.TickrateKeyframeCapture;
 import com.moulberry.flashback.sound.FlashbackAudioManager;
 import com.moulberry.flashback.state.EditorState;
 import com.moulberry.flashback.playback.ReplayServer;
+import com.moulberry.flashback.visuals.FilmTerrain;
 import com.moulberry.flashback.visuals.AccurateEntityPositionHandler;
 import com.moulberry.flashback.visuals.FlashbackDrawBuffer;
 import net.minecraft.ChatFormatting;
@@ -498,7 +499,9 @@ public class ExportJob {
                 }
                 if (segmentChanged && System.currentTimeMillis() - pauseScreenStart < 10000) {
                     // Terrain is built in the background. Done when nothing changes for a number of frames
-                    LockSupport.parkNanos("waiting for terrain", 5_000_000L);
+                    if (!FilmTerrain.isComplete()) {
+                        LockSupport.parkNanos("waiting for terrain", 5_000_000L);
+                    }
                     int visibleSections = mc.levelRenderer.visibleSections().size();
                     if (visibleSections != lastVisibleSections || !mc.levelRenderer.hasRenderedAllSections()) {
                         lastVisibleSections = visibleSections;
@@ -525,7 +528,7 @@ public class ExportJob {
                 }
 
                 if (overlayOrScreen) {
-                    LockSupport.parkNanos("waiting for pause overlay to disappear", 50_000_000L);
+                    LockSupport.parkNanos("waiting for pause overlay to disappear", segmentChanged ? 10_000_000L : 50_000_000L);
 
                     // Force remove screens/overlays after 5s/15s respectively
                     long currentTime = System.currentTimeMillis();

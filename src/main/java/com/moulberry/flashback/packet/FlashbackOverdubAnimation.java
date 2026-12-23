@@ -124,6 +124,12 @@ public record FlashbackOverdubAnimation(int entityId, UUID entityUuid, boolean a
         }
     }
 
+    /** Ends the entrance of something that has no animations of its own, such as the display a character sits on. */
+    public static FlashbackOverdubAnimation endOfEntrance(Entity entity) {
+        return new FlashbackOverdubAnimation(entity.getId(), entity.getUUID(), false, 0, 0, 0, false, false, false, false,
+            0, 0, 0, 0, 0, 0, 0, 0, 1, Float.NaN, Float.NaN);
+    }
+
     /** Called after the client's entity simulation, including the extra export/seek tick. */
     public static void afterClientTick(Entity entity) {
         if (!Flashback.isInReplay()) {
@@ -143,7 +149,7 @@ public record FlashbackOverdubAnimation(int entityId, UUID entityUuid, boolean a
         FlashbackOverdubAnimation state = CLIENT_STATES.get(entity.getId());
         if (state != null) state.applyIfMatching(entity, true);
         FlashbackActorEntrance entrance = CLIENT_ENTRANCES.get(entity.getId());
-        if (entrance != null && entity instanceof LivingEntity living) entrance.apply(living);
+        if (entrance != null) entrance.apply(entity);
     }
 
     private void applyIfMatching(Entity entity, boolean afterTick) {
