@@ -414,7 +414,8 @@ public class ExportJob {
 
             // Wait until server is on correct replay tick
             long start = System.nanoTime();
-            boolean overCut = lastTargetServerTick >= 0 && cuts.between(lastTargetServerTick, targetServerTick);
+            // The film can also start with a part that is trimmed away
+            boolean overCut = warmUp ? targetServerTick != this.settings.startTick() : cuts.between(lastTargetServerTick, targetServerTick);
             lastTargetServerTick = targetServerTick;
             if (overCut) {
                 replayServer.quietJump = true;

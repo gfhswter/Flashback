@@ -90,8 +90,6 @@ public final class OverdubPlayback {
     private final Map<String, ResourceKey<net.minecraft.world.level.Level>> dimensions = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<BlockKey, BlockState> restoredBlocks = new LinkedHashMap<>();
     // What the viewers were last sent for each covered position, and the original block under it
-    private final com.google.common.collect.Multimap<ResourceKey<Level>, com.moulberry.flashback.packet.FlashbackActorEntrance> pendingEntrances =
-        com.google.common.collect.ArrayListMultimap.create();
     /** The last answer of {@link #level}: thousands of blocks in a row ask for the same one. */
     private @Nullable String levelName = null;
     private @Nullable ServerLevel lastLevel = null;
@@ -225,7 +223,6 @@ public final class OverdubPlayback {
     public void beforeReplayActions() {
         long started = System.nanoTime();
         this.pendingAnimations.clear();
-        this.pendingEntrances.clear();
         this.lastLevel = null;
         this.pendingReactions.clear();
         // The replay only sends positions that change: a character that was pushed goes back first
@@ -712,6 +709,7 @@ public final class OverdubPlayback {
             loaded.actor = player;
             loaded.actorSpawnedAt = this.server.getTickCount();
             loaded.lastActorTick = -1;
+            loaded.shownActorTick = -1;
         }
         // The take may go where the recording wasn't yet at this time
         if (!ended) this.server.showRecordedTerrain(level, net.minecraft.world.level.ChunkPos.containing(BlockPos.containing(actor.x(), actor.y(), actor.z())),
@@ -746,15 +744,7 @@ public final class OverdubPlayback {
         queueAnimation(player, true);
         boolean standIn = !loaded.actorIdentity.equals(loaded.take.actorUuid());
         boolean moved = loaded.lastActorTick != frame.tick(), oneTickOn = loaded.lastActorTick == frame.tick() - 1;
-        boolean exportBegins = Flashback.EXPORT_JOB != null && loaded.export != Flashback.EXPORT_JOB;
-        loaded.export = Flashback.EXPORT_JOB;
-        if (moved && !oneTickOn || exportBegins) {
-            loaded.entrance = ended ? null : OverdubEntrance.at(player.getId(), tick -> {
-                OverdubTake.Frame at = loaded.frameAt(tick);
-                return at == null || at.actor() == null ? null : loaded.tweak.actor(at.actor());
-            }, frame.tick());
-        } else if (moved) loaded.entrance = null;
-        if (loaded.entrance != null) this.pendingEntrances.put(level.dimension(), loaded.entrance);
+        loaded.actorEnded = ended;
         if (!standIn) syncCrack(loaded, level, ended ? null : loaded.events.crackAt(frame.tick()), moved && !oneTickOn);
         if (moved && !ended) playTotem(loaded, level, frame.tick(), oneTickOn, standIn);
         if (moved && oneTickOn && !ended && !standIn) {
@@ -1044,12 +1034,40 @@ public final class OverdubPlayback {
             sendAnimation(update.dimension(), update.packet());
             if (update.packet().authoritative()) this.activeAnimations.put(update.packet().entityId(), update);
         }
-        this.pendingEntrances.forEach((dimension, entrance) -> {
-            for (ServerPlayer viewer : this.server.getReplayViewers()) {
-                if (viewer.level().dimension() == dimension) ServerPlayNetworking.send(viewer, entrance);
-            }
-        });
-        this.pendingEntrances.clear();
+        for (LoadedTake loaded : this.loadedTakes.values()) {
+            sendEntrance(loaded);
+        }
+    }
+
+    /**
+     * Compares with what the viewer saw last, not with the last tick that was played: a jump plays the ticks from the
+     * start of the recording up to its target at once, and the viewer gets to see none of them.
+     */
+    private void sendEntrance(LoadedTake loaded) {
+        OverdubActor player = loaded.actor;
+        if (player == null || player.isRemoved() || loaded.lastActorTick < 0) {
+            loaded.shownActorTick = -1;
+            loaded.entrance = null;
+            return;
+        }
+        boolean exportBegins = Flashback.EXPORT_JOB != null && loaded.export != Flashback.EXPORT_JOB;
+        loaded.export = Flashback.EXPORT_JOB;
+        int tick = loaded.lastActorTick, shown = loaded.shownActorTick;
+        loaded.shownActorTick = tick;
+        if (loaded.actorEnded) {
+            loaded.entrance = null;
+        } else if (exportBegins || shown < 0 || tick != shown && tick != shown + 1) {
+            loaded.entrance = OverdubEntrance.at(player.getId(), i -> {
+                OverdubTake.Frame at = loaded.frameAt(i);
+                return at == null || at.actor() == null ? null : loaded.tweak.actor(at.actor());
+            }, tick);
+        } else if (tick != shown) {
+            loaded.entrance = null;
+        }
+        if (loaded.entrance == null) return;
+        for (ServerPlayer viewer : this.server.getReplayViewers()) {
+            if (viewer.level() == player.level()) ServerPlayNetworking.send(viewer, loaded.entrance);
+        }
     }
 
     private void sendAnimation(ResourceKey<Level> dimension, FlashbackOverdubAnimation packet) {
@@ -1315,6 +1333,9 @@ public final class OverdubPlayback {
         OverdubTake.ActorFrame lastActor;
         int appliedBlocksTick = -1;
         int lastActorTick = -1;
+        /** The tick of the character the viewer got last. */
+        int shownActorTick = -1;
+        boolean actorEnded = false;
         int lastReactionTick = -1;
         int lastEntitiesTick = -1;
         OverdubTweak tweak = OverdubTweak.NONE;
@@ -1454,6 +1475,7 @@ public final class OverdubPlayback {
             }
             this.lastActor = null;
             this.lastActorTick = -1;
+            this.shownActorTick = -1;
             this.gui = null;
         }
 
