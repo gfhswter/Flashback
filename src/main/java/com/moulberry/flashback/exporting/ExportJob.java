@@ -41,6 +41,7 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.screens.multiplayer.ServerReconfigScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
@@ -487,6 +488,7 @@ public class ExportJob {
             while (mc.gui.overlay() != null || mc.gui.screen() != null || additionalDummyFrames > 0) {
                 boolean overlayOrScreen = mc.gui.overlay() != null || mc.gui.screen() != null;
                 if (overlayOrScreen) {
+                    replayServer.tickRightAway = true;
                     this.runClientTick(frozen);
                     if (segmentChanged && !settledAgain) {
                         // The game is being set up for another recording and puts the camera into the character when it is done
@@ -765,6 +767,7 @@ public class ExportJob {
             // Ensure replay server is paused at currentTick
             this.setServerTickAndWait(replayServer, currentTick, true);
             this.runClientTick(false);
+            this.waitForWorld(replayServer, currentTick);
 
             // Clear particles
             minecraft.particleEngine.clearParticles();
@@ -808,6 +811,28 @@ public class ExportJob {
 
         // Remove screen
         minecraft.gui.setScreen(null);
+    }
+
+    /**
+     * The film may start in another recording than the one that was just open. The game is set up for it first: what
+     * happens meanwhile would pass it by, and the characters would start the film in the wrong pose.
+     */
+    private void waitForWorld(ReplayServer replayServer, int tick) {
+        if (!replayServer.areViewersAway()) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        long until = System.nanoTime() + 20_000_000_000L;
+        while (System.nanoTime() < until && (replayServer.areViewersAway() || minecraft.level == null || minecraft.player == null
+                || minecraft.gui.screen() instanceof ServerReconfigScreen)) {
+            replayServer.tickRightAway = true;
+            this.runClientTick(false);
+            LockSupport.parkNanos("waiting for the world of the first recording", 1_000_000L);
+        }
+        for (int i = 0; i < 3; i++) {
+            this.setServerTickAndWait(replayServer, tick, true);
+            this.runClientTick(false);
+        }
     }
 
     private int waitingAtTick = -1;

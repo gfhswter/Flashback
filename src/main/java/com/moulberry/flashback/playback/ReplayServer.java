@@ -46,6 +46,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntIterator;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -121,6 +122,7 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
@@ -136,6 +138,11 @@ public class ReplayServer extends IntegratedServer {
     public volatile boolean replayPaused = true;
     public AtomicBoolean forceApplyKeyframes = new AtomicBoolean(false);
     public AtomicBoolean sendFinishedServerTick = new AtomicBoolean(false);
+    /**
+     * Set by the export while the game is being set up for another recording. That goes on with the ticks of the server,
+     * and in an export its clock is far ahead: without this it would wait for the time to catch up.
+     */
+    public volatile boolean tickRightAway = false;
     /** Asked before this tick began. Asked in the middle of it, the answer would come with the world of the tick before. */
     private boolean finishThisTick = false;
     /** Moving several ticks at once, including the tick it lands on (which fastForwarding doesn't cover). */
@@ -224,13 +231,36 @@ public class ReplayServer extends IntegratedServer {
     public volatile boolean quietJump = false;
     /** Chunks whose light the light thread still works on. It is sent to the viewers when it is done. */
     public final java.util.concurrent.atomic.AtomicInteger lightOnItsWay = new java.util.concurrent.atomic.AtomicInteger();
-    /** What was sent and not taken in yet. The packets go through memory: the client gets the same objects. */
-    public final java.util.Set<net.minecraft.network.protocol.Packet<?>> lightSent =
-        java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+    /** How often the light of a chunk was sent and not taken in yet. The client gets a packet of its own, so it goes by the place. */
+    private final Long2IntOpenHashMap lightSent = new Long2IntOpenHashMap();
+
+    public void lightWasSent(int x, int z) {
+        synchronized (this.lightSent) {
+            this.lightSent.addTo(ChunkPos.pack(x, z), 1);
+        }
+    }
+
+    public void lightWasTakenIn(int x, int z) {
+        synchronized (this.lightSent) {
+            long pos = ChunkPos.pack(x, z);
+            // The game sends light of its own too, nobody waits for that
+            if (this.lightSent.containsKey(pos) && this.lightSent.addTo(pos, -1) <= 1) {
+                this.lightSent.remove(pos);
+            }
+        }
+    }
+
+    public void forgetLostLight() {
+        synchronized (this.lightSent) {
+            this.lightSent.clear();
+        }
+    }
 
     /** Whether all the light of the recording is with the viewers. */
     public boolean isLightThere() {
-        return this.lightOnItsWay.get() <= 0 && this.lightSent.isEmpty();
+        synchronized (this.lightSent) {
+            return this.lightOnItsWay.get() <= 0 && this.lightSent.isEmpty();
+        }
     }
     /**
      * Counts down after playback arrived at another recording of the project. The loading screens the game shows then
@@ -387,6 +417,23 @@ public class ReplayServer extends IntegratedServer {
         return this.metadata;
     }
 
+    private volatile boolean recipesLeftOut = false;
+
+    /**
+     * Recipes, advancements and loot tables are read again for every recording from another server, half a second each
+     * time. Nothing of it is in a film, so an export goes without them. They are read once when it is over, for takes and
+     * live scenes.
+     */
+    public boolean leavesOutRecipes() {
+        return this.recipesLeftOut;
+    }
+
+    @Override
+    public CompletableFuture<Void> reloadResources(Collection<String> packs) {
+        this.recipesLeftOut = Flashback.isExporting();
+        return super.reloadResources(packs);
+    }
+
     public void updateRegistry(FeatureFlagSet featureFlagSet,
                                List<Packet<? super ClientConfigurationPacketListener>> initialPackets,
                                List<ConfigurationTask> configurationTasks,
@@ -445,9 +492,14 @@ public class ReplayServer extends IntegratedServer {
      * Viewers whose game is being set up for a recording from another server. They are in no world meanwhile, and would
      * never come back when the timeline moved on to another recording: they'd be told about the wrong one.
      */
-    private final List<net.minecraft.server.network.ServerGamePacketListenerImpl> awayViewers = new ArrayList<>();
+    private final List<net.minecraft.server.network.ServerGamePacketListenerImpl> awayViewers = Collections.synchronizedList(new ArrayList<>());
     private long viewersAwaySince = 0;
     private static final long MOST_AWAY_MILLIS = 20_000;
+
+    /** Whether a viewer is still being set up for another recording and in no world. */
+    public boolean areViewersAway() {
+        return !this.awayViewers.isEmpty();
+    }
 
     /** While true the timeline waits. An export moves the client by itself, it can't wait for it. */
     private boolean isViewerAway() {
@@ -1231,6 +1283,7 @@ public class ReplayServer extends IntegratedServer {
 
     @Override
     public void tickServer(BooleanSupplier booleanSupplier) {
+        this.tickRightAway = false;
         if (!this.initializedWithSnapshot) {
             this.initializedWithSnapshot = true;
 
@@ -1239,6 +1292,10 @@ public class ReplayServer extends IntegratedServer {
             replayReader.handleSnapshot(this);
             this.gamePacketHandler.flushPendingEntities();
             this.updateRtc();
+        }
+
+        if (this.recipesLeftOut && Flashback.EXPORT_JOB == null) {
+            this.reloadResources(this.getPackRepository().getSelectedIds());
         }
 
         EditorState editorState = this.getEditorState();
@@ -2101,7 +2158,7 @@ public class ReplayServer extends IntegratedServer {
     public boolean haveTime() {
         this.keepClockNear(); // Also here, because the end of an export finds the server already waiting
         // When jumping to a tick, we want to tick asap
-        return super.haveTime() && (this.jumpToTick == -1 || this.isViewerAway()) && !this.sendFinishedServerTick.get();
+        return super.haveTime() && (this.jumpToTick == -1 || this.isViewerAway()) && !this.sendFinishedServerTick.get() && !this.tickRightAway;
     }
 
     @Override

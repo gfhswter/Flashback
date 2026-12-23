@@ -2,14 +2,19 @@ package com.moulberry.flashback.mixin.playback;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.google.common.collect.ImmutableList;
 import com.moulberry.flashback.playback.ReplayServer;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.packs.PackResources;
 import net.minecraft.server.packs.resources.ResourceManager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.util.Collection;
 import java.util.List;
 
 @Mixin(MinecraftServer.class)
@@ -26,6 +31,13 @@ public class MixinMinecraftServer {
             return List.of();
         }
         return original.call(resourceManager, registryAccess);
+    }
+
+    @Inject(method = "lambda$reloadResources$0", at = @At("HEAD"), cancellable = true)
+    private void openPacks(Collection<String> packs, CallbackInfoReturnable<ImmutableList<PackResources>> cir) {
+        if ((Object) this instanceof ReplayServer replayServer && replayServer.leavesOutRecipes()) {
+            cir.setReturnValue(ImmutableList.of());
+        }
     }
 
 }

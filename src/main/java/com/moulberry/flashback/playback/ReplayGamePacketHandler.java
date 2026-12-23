@@ -674,7 +674,7 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
                 var lightPacket = new ClientboundLightUpdatePacket(chunkPos, levelLightEngine, null, null);
                 for (ServerPlayer serverPlayer : this.replayServer.getReplayViewers()) {
                     if (serverPlayer.getChunkTrackingView().contains(chunkPos)) {
-                        this.replayServer.lightSent.add(lightPacket);
+                        this.replayServer.lightWasSent(x, z);
                         serverPlayer.connection.send(lightPacket);
                     }
                 }

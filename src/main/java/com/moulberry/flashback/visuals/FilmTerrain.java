@@ -102,7 +102,7 @@ public final class FilmTerrain {
             if (quiet > LIGHT_QUIET_NANOS) {
                 if (server != null && server.lightOnItsWay.get() <= 0) {
                     // What still seems to be missing got lost while the viewer changed worlds
-                    server.lightSent.clear();
+                    server.forgetLostLight();
                 }
                 return;
             }
@@ -114,7 +114,7 @@ public final class FilmTerrain {
     public static void lightCame(ClientboundLightUpdatePacket packet) {
         ReplayServer server = Flashback.getReplayServer();
         if (server != null) {
-            server.lightSent.remove(packet);
+            server.lightWasTakenIn(packet.getX(), packet.getZ());
         }
     }
 
@@ -332,11 +332,13 @@ public final class FilmTerrain {
             }
         }
         long enough = Math.min(until, System.nanoTime() + 200_000_000L);
-        while (waiting.removeIf(section -> section.getSectionMesh() != CompiledSectionMesh.UNCOMPILED) | !waiting.isEmpty()) {
+        // One that nobody builds is not waited for, the next round asks for it again
+        while (waiting.removeIf(section -> section.getSectionMesh() != CompiledSectionMesh.UNCOMPILED
+                || !((RenderSectionExt) section).flashback$isBeingBuilt()) | !waiting.isEmpty()) {
             if (System.nanoTime() > enough) {
                 break;
             }
-            LockSupport.parkNanos("building terrain", 300_000L);
+            moment();
             upload(minecraft);
         }
 
@@ -345,7 +347,7 @@ public final class FilmTerrain {
             if (System.nanoTime() > until) {
                 break;
             }
-            LockSupport.parkNanos("building changed terrain", 300_000L);
+            moment();
             upload(minecraft);
         }
         upload(minecraft);
@@ -359,6 +361,14 @@ public final class FilmTerrain {
             } catch (Exception ignored) {
                 // Not in time: the next frame goes on with it
             }
+        }
+    }
+
+    /** A twentieth of a millisecond. A thread that goes to sleep for so little is back after one, in a hidden window after fifteen. */
+    private static void moment() {
+        long until = System.nanoTime() + 50_000L;
+        while (System.nanoTime() < until) {
+            Thread.onSpinWait();
         }
     }
 
