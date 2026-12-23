@@ -2,6 +2,7 @@ package com.moulberry.flashback.worldbuild;
 
 import com.moulberry.flashback.ext.LevelChunkExt;
 import com.moulberry.flashback.keyframe.impl.BuildKeyframe;
+import com.moulberry.flashback.keyframe.types.BuildKeyframeType;
 import com.moulberry.flashback.playback.ReplayServer;
 import com.moulberry.flashback.state.EditorState;
 import com.moulberry.flashback.state.KeyframeTrack;
@@ -87,14 +88,16 @@ public final class BuildLayer {
 
     /** The build clips standing at this tick, the one on top last. */
     private static List<BuildBlocks> active(EditorState editor, int tick) {
-        List<Active> found = new ArrayList<>();
+        List<Active> found = null;
         long stamp = editor.acquireRead();
         try {
             List<KeyframeTrack> tracks = editor.getCurrentScene(stamp).keyframeTracks;
             for (int i = 0; i < tracks.size(); i++) {
-                if (!tracks.get(i).enabled) continue;
+                // Asked for every tick, and hardly any project has something built in it
+                if (!tracks.get(i).enabled || tracks.get(i).keyframeType != BuildKeyframeType.INSTANCE) continue;
                 for (var entry : tracks.get(i).keyframesByTick.headMap(tick, true).entrySet()) {
                     if (entry.getValue() instanceof BuildKeyframe clip && clip.covers(entry.getKey(), tick) && !clip.blocks.isEmpty()) {
+                        if (found == null) found = new ArrayList<>();
                         found.add(new Active(entry.getKey(), i, clip.blocks));
                     }
                 }
@@ -102,6 +105,7 @@ public final class BuildLayer {
         } finally {
             editor.release(stamp);
         }
+        if (found == null) return List.of();
         found.sort(Comparator.comparingInt(Active::start).thenComparingInt(Active::track));
         return found.stream().map(Active::blocks).toList();
     }

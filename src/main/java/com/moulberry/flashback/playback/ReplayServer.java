@@ -47,6 +47,7 @@ import it.unimi.dsi.fastutil.ints.IntIterator;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLevelEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -1621,9 +1622,13 @@ public class ReplayServer extends IntegratedServer {
 
         // Add tickets for keeping entities loaded
         for (ServerLevel level : this.getAllLevels()) {
+            // Once for a chunk is enough, most entities stand together in a few of them
+            LongOpenHashSet held = new LongOpenHashSet();
             for (Entity entity : level.getAllEntities()) {
                 ChunkPos chunkPos = ChunkPos.containing(entity.blockPosition());
-                level.getChunkSource().addTicketWithRadius(ENTITY_LOAD_TICKET, chunkPos, 3);
+                if (held.add(ChunkPos.pack(chunkPos.x(), chunkPos.z()))) {
+                    level.getChunkSource().addTicketWithRadius(ENTITY_LOAD_TICKET, chunkPos, 3);
+                }
             }
         }
 

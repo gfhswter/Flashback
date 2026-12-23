@@ -18,30 +18,46 @@ import org.lwjgl.openal.AL11;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class FlashbackAudioManager {
 
-    private static final LoadingCache<Path, FlashbackAudioBuffer> audioBufferCache = CacheBuilder.newBuilder()
+    /** One file after another: the reader has only 10 native slots, and more of them at once end the game. */
+    private static final ExecutorService READER = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "Flashback sound reader");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private static final LoadingCache<Path, CompletableFuture<FlashbackAudioBuffer>> audioBufferCache = CacheBuilder.newBuilder()
             .weakValues()
             .build(new CacheLoader<>() {
                 @Override
-                public FlashbackAudioBuffer load(@NotNull Path path) {
-                    FlashbackAudioBuffer loaded = FlashbackAudioBuffer.load(path);
-                    if (loaded != null) {
-                        return loaded;
-                    } else {
+                public CompletableFuture<FlashbackAudioBuffer> load(@NotNull Path path) {
+                    return CompletableFuture.supplyAsync(() -> {
+                        try {
+                            FlashbackAudioBuffer loaded = FlashbackAudioBuffer.load(path);
+                            if (loaded != null) return loaded;
+                        } catch (Exception e) {
+                            Flashback.LOGGER.error("Unable to load the sound {}", path, e);
+                        }
                         return FlashbackAudioBuffer.EMPTY;
-                    }
+                    }, READER);
                 }
             });
 
-    public static FlashbackAudioBuffer getBuffer(Path path) {
+    /** Read in the background: a timeline full of voices would stop the picture for as long as it takes to read them all. */
+    public static CompletableFuture<FlashbackAudioBuffer> getBuffer(Path path) {
         return audioBufferCache.getUnchecked(path);
     }
 
     public static void invalidateLoadedBuffers() {
-        for (FlashbackAudioBuffer audioBuffer : audioBufferCache.asMap().values()) {
-            audioBuffer.invalidate(true);
+        for (CompletableFuture<FlashbackAudioBuffer> loading : audioBufferCache.asMap().values()) {
+            // What is still being read has nothing to give back yet
+            FlashbackAudioBuffer audioBuffer = loading.getNow(null);
+            if (audioBuffer != null) audioBuffer.invalidate(true);
         }
     }
 

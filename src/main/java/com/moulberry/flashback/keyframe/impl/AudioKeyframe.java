@@ -1,6 +1,7 @@
 package com.moulberry.flashback.keyframe.impl;
 
 import com.google.gson.*;
+import com.moulberry.flashback.Flashback;
 import com.moulberry.flashback.keyframe.Keyframe;
 import com.moulberry.flashback.keyframe.KeyframeType;
 import com.moulberry.flashback.keyframe.change.KeyframeChange;
@@ -16,12 +17,14 @@ import java.lang.reflect.Type;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 public class AudioKeyframe extends Keyframe {
 
     public Path path;
-    private FlashbackAudioBuffer audioBuffer = null;
+    /** Held as long as the clip is there, the cache only remembers what somebody still uses. */
+    private CompletableFuture<FlashbackAudioBuffer> audioBuffer = null;
 
     public AudioKeyframe(Path path) {
         this.path = path;
@@ -62,46 +65,56 @@ public class AudioKeyframe extends Keyframe {
         throw new UnsupportedOperationException();
     }
 
-    private void ensureAudioBufferLoaded() {
+    private CompletableFuture<FlashbackAudioBuffer> audioBuffer() {
         if (this.audioBuffer == null) {
             this.audioBuffer = FlashbackAudioManager.getBuffer(this.path);
         }
+        return this.audioBuffer;
     }
 
     public @Nullable KeyframeChangePlayAudio createAudioChange(int startTick, float seconds) {
-        this.ensureAudioBufferLoaded();
-        if (this.audioBuffer == FlashbackAudioBuffer.EMPTY) {
+        // A film needs every sound from its first moment. In the editor it joins in at the right place as soon as it's there
+        FlashbackAudioBuffer audioBuffer = Flashback.isExporting() ? this.audioBuffer().join() : this.audioBuffer().getNow(null);
+        if (audioBuffer == null || audioBuffer == FlashbackAudioBuffer.EMPTY) {
             return null;
         }
-        if (seconds > this.audioBuffer.durationInSeconds()) {
+        if (seconds > audioBuffer.durationInSeconds()) {
             return null;
         }
-        return new KeyframeChangePlayAudio(this.audioBuffer, startTick, seconds);
+        return new KeyframeChangePlayAudio(audioBuffer, startTick, seconds);
     }
 
     @Override
     public float getCustomWidthInTicks() {
-        this.ensureAudioBufferLoaded();
-        if (this.audioBuffer == FlashbackAudioBuffer.EMPTY) {
+        // Asked on a click and for the length of a film, never for every frame: the answer has to be right
+        FlashbackAudioBuffer audioBuffer = this.audioBuffer().join();
+        if (audioBuffer == FlashbackAudioBuffer.EMPTY) {
             return -1;
         }
-        return this.audioBuffer.durationInSeconds() * 20.0f;
+        return audioBuffer.durationInSeconds() * 20.0f;
     }
 
     @Override
     public void drawOnTimeline(ImDrawList drawList, int keyframeSize, float x, float y, int colour,
                                float timelineScale, float minTimelineX, float maxTimelineX, int tick, TreeMap<Integer, Keyframe> keyframeTimes) {
-        this.ensureAudioBufferLoaded();
+        FlashbackAudioBuffer audioBuffer = this.audioBuffer().getNow(null);
 
         int alpha = colour & 0xFF000000;
 
-        if (this.audioBuffer == FlashbackAudioBuffer.EMPTY) {
+        if (audioBuffer == null) {
+            // Still being read
+            drawList.addRectFilled(x, y - keyframeSize, x + 2 * keyframeSize, y + keyframeSize, alpha);
+            drawList.addRect(x, y - keyframeSize - 1, x + 2 * keyframeSize, y + keyframeSize + 1, colour);
+            return;
+        }
+
+        if (audioBuffer == FlashbackAudioBuffer.EMPTY) {
             drawList.addRectFilled(x - keyframeSize, y - keyframeSize, x + keyframeSize, y + keyframeSize, alpha | 0x155FFF);
             drawList.addText(x + keyframeSize + 4, y - keyframeSize, 0xFF155FFF, "Error loading audio");
             return;
         }
 
-        float durationInTicks = this.audioBuffer.durationInSeconds() * 20.0f;
+        float durationInTicks = audioBuffer.durationInSeconds() * 20.0f;
         int waveformLength = (int)(durationInTicks / timelineScale);
         int drawLength = waveformLength;
 
@@ -114,7 +127,7 @@ public class AudioKeyframe extends Keyframe {
         int minSample = Math.max(0, (int)(minTimelineX - x));
         int maxSample = Math.min(drawLength, (int)(maxTimelineX - x));
 
-        byte[] waveform = this.audioBuffer.getAveragedWaveform(waveformLength);
+        byte[] waveform = audioBuffer.getAveragedWaveform(waveformLength);
         drawList.addRectFilled(x, y - keyframeSize, x + drawLength, y + keyframeSize, alpha);
         drawList.addRect(x, y - keyframeSize - 1, x + drawLength, y + keyframeSize + 1, colour);
         for (int i = minSample; i < maxSample; i++) {

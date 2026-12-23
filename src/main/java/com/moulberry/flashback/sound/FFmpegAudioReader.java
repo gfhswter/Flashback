@@ -39,7 +39,7 @@ public class FFmpegAudioReader {
 
     public record RawAudioData(ByteBuffer byteBuffer, AudioFormat audioFormat) {}
 
-    public static RawAudioData read(InputStream inputStream) {
+    public static synchronized RawAudioData read(InputStream inputStream) {
         var readCallback = new Read_packet_Pointer_BytePointer_int() {
             @Override
             public int call(Pointer pointer, BytePointer bytePointer, int size) {
