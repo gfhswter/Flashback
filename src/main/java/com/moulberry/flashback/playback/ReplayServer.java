@@ -1232,6 +1232,7 @@ public class ReplayServer extends IntegratedServer {
         EditorState editorState = this.getEditorState();
 
         this.lastReplayTick = this.targetTick;
+        this.keepClockNear();
         this.lastTickTimeNanos = this.nextTickTimeNanos - this.tickRateManager().nanosecondsPerTick();
 
         // Update list of replay viewers
@@ -2069,8 +2070,20 @@ public class ReplayServer extends IntegratedServer {
         this.followAfterSegmentChange = false;
     }
 
+    /**
+     * Every tick moves the time of the next one a twentieth of a second on, also when an export or a jump runs through its
+     * ticks much faster than that. Left alone, the server would then stand still until the real time catches up: after an
+     * export that took ten seconds less than its film, the timeline and even closing did nothing for ten seconds.
+     */
+    private void keepClockNear() {
+        if (Flashback.EXPORT_JOB == null) {
+            this.nextTickTimeNanos = Math.min(this.nextTickTimeNanos, Util.getNanos() + this.tickRateManager().nanosecondsPerTick());
+        }
+    }
+
     @Override
     public boolean haveTime() {
+        this.keepClockNear(); // Also here, because the end of an export finds the server already waiting
         // When jumping to a tick, we want to tick asap
         return super.haveTime() && (this.jumpToTick == -1 || this.isViewerAway()) && !this.sendFinishedServerTick.get();
     }

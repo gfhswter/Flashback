@@ -1,6 +1,7 @@
 package com.moulberry.flashback.overdub;
 
 import com.moulberry.flashback.packet.FlashbackActorEntrance;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.Mth;
 
 import java.util.function.IntFunction;
@@ -21,12 +22,36 @@ final class OverdubEntrance {
     private OverdubEntrance() {
     }
 
-    /** @param frames the frames of the character, null where it wasn't there */
-    static FlashbackActorEntrance at(int entityId, IntFunction<OverdubTake.ActorFrame> frames, int tick) {
+    /** Where someone is in one frame of a take. */
+    record Place(double x, double y, double z, float yaw, float pitch, float head) {
+
+        static Place of(OverdubTake.ActorFrame frame) {
+            return new Place(frame.x(), frame.y(), frame.z(), frame.yaw(), frame.pitch(), frame.headYaw());
+        }
+
+        /** An animal or a monster: its data has no turn of the head of its own. */
+        static Place of(CompoundTag data) {
+            var position = data.getListOrEmpty("Pos");
+            var rotation = data.getListOrEmpty("Rotation");
+            float yaw = rotation.getFloatOr(0, 0);
+            return new Place(position.getDoubleOr(0, 0), position.getDoubleOr(1, 0), position.getDoubleOr(2, 0), yaw, rotation.getFloatOr(1, 0), yaw);
+        }
+    }
+
+    /** The first tick that matters for an entrance at {@code tick}. */
+    static int firstTick(int tick) {
+        return Math.max(0, tick - STEPS);
+    }
+
+    /**
+     * @param frames where it was in each tick, null when it wasn't there
+     * @param mob    a mob walks where its body points, a player's body turns after its steps
+     */
+    static FlashbackActorEntrance at(int entityId, IntFunction<Place> frames, int tick, boolean mob) {
         Walker now = null;
         Walker before = null;
-        for (int i = Math.max(0, tick - STEPS); i <= tick; i++) {
-            OverdubTake.ActorFrame frame = frames.apply(i);
+        for (int i = firstTick(tick); i <= tick; i++) {
+            Place frame = frames.apply(i);
             if (frame == null) {
                 now = null;
                 continue;
@@ -35,7 +60,7 @@ final class OverdubEntrance {
                 now = new Walker(frame);
             }
             before = now;
-            now = now.step(frame);
+            now = now.step(frame, mob);
         }
         if (now == null) {
             return null;
@@ -47,26 +72,30 @@ final class OverdubEntrance {
     /** What the client knows about a character of another player. */
     private record Walker(double x, double y, double z, float yaw, float pitch, float head, float body, float walked, float speed) {
 
-        Walker(OverdubTake.ActorFrame frame) {
-            this(frame.x(), frame.y(), frame.z(), frame.yaw(), frame.pitch(), frame.headYaw(), frame.yaw(), 0, 0);
+        Walker(Place frame) {
+            this(frame.x(), frame.y(), frame.z(), frame.yaw(), frame.pitch(), frame.head(), frame.yaw(), 0, 0);
         }
 
-        double distanceSqr(OverdubTake.ActorFrame frame) {
+        double distanceSqr(Place frame) {
             return Mth.square(frame.x() - this.x) + Mth.square(frame.y() - this.y) + Mth.square(frame.z() - this.z);
         }
 
         /** One client tick: a third of the way to the newest position, and the legs and the body after it. */
-        Walker step(OverdubTake.ActorFrame frame) {
+        Walker step(Place frame, boolean mob) {
             double x = Mth.lerp(1 / 3.0, this.x, frame.x());
             double y = Mth.lerp(1 / 3.0, this.y, frame.y());
             double z = Mth.lerp(1 / 3.0, this.z, frame.z());
             float yaw = this.yaw + Mth.wrapDegrees(frame.yaw() - this.yaw) / 3;
             float pitch = Mth.lerp(1 / 3f, this.pitch, frame.pitch());
-            float head = this.head + Mth.wrapDegrees(frame.headYaw() - this.head) / 3;
+            float head = this.head + Mth.wrapDegrees(frame.head() - this.head) / 3;
 
             double dx = x - this.x;
             double dz = z - this.z;
             float speed = this.speed + (Math.min((float) Math.sqrt(dx * dx + dz * dz) * 4, 1) - this.speed) * 0.4f;
+
+            if (mob) {
+                return new Walker(x, y, z, yaw, pitch, head, yaw, this.walked + speed, speed);
+            }
 
             float bodyTarget = this.body;
             if (dx * dx + dz * dz > 0.0025) {

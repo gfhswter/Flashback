@@ -6,9 +6,10 @@ import com.moulberry.flashback.playback.ReplayServer;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 
-/** How the character of a take stands in the first tick after a jump on the timeline: in the middle of its step. */
+/** How a character or an animal of a take stands in the first tick after a jump on the timeline: in the middle of its step. */
 public record FlashbackActorEntrance(int entityId, double x, double y, double z, double oldX, double oldY, double oldZ,
                                      float yaw, float pitch, float oldYaw, float oldPitch, float head, float oldHead,
                                      float body, float oldBody, float walked, float speed, float oldSpeed) implements CustomPacketPayload {
@@ -77,6 +78,23 @@ public record FlashbackActorEntrance(int entityId, double x, double y, double z,
         entity.xRotO = this.oldPitch;
         entity.yHeadRotO = this.head - net.minecraft.util.Mth.wrapDegrees(this.head - this.oldHead);
         entity.yBodyRotO = this.body - net.minecraft.util.Mth.wrapDegrees(this.body - this.oldBody);
+        takeRiders(entity);
+    }
+
+    /** Whoever sits on it was put there before it got its place. */
+    private static void takeRiders(Entity vehicle) {
+        for (Entity rider : vehicle.getPassengers()) {
+            vehicle.positionRider(rider);
+            rider.xo = rider.xOld = rider.getX() + vehicle.xo - vehicle.getX();
+            rider.yo = rider.yOld = rider.getY() + vehicle.yo - vehicle.getY();
+            rider.zo = rider.zOld = rider.getZ() + vehicle.zo - vehicle.getZ();
+            rider.yRotO = rider.getYRot();
+            if (rider instanceof LivingEntity living) {
+                living.yHeadRotO = living.yHeadRot;
+                living.yBodyRotO = living.yBodyRot;
+            }
+            takeRiders(rider);
+        }
     }
 
     @Override

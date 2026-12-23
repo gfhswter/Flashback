@@ -15,6 +15,9 @@
 	"icon": "assets/flashback/icon.png",
 	"environment": "client",
 	"entrypoints": {
+		"preLaunch": [
+			"com.moulberry.flashback.Preload"
+		],
 		"main": [
 			"com.moulberry.flashback.Flashback"
 		],
