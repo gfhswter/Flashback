@@ -354,24 +354,48 @@ public class ReplayWorldExporter {
         Holder<Biome> fallbackBiome = biomes.getOrThrow(Biomes.PLAINS);
         Map<Holder<Biome>, Holder<Biome>> biomeMapping = new HashMap<>();
         ThreadedLevelLightEngine lightEngine = level.getChunkSource().getLightEngine();
-        return chunk -> injectChunk(level, chunk, biomes, fallbackBiome, biomeMapping, lightEngine);
+        return captured -> {
+            LevelChunk chunk = injectBlocks(level, captured, biomes, fallbackBiome, biomeMapping, lightEngine);
+            findSurface(chunk);
+            light(level, chunk, lightEngine);
+        };
     }
 
     /** @param keepMobs a take's world: mobs of the replay don't despawn, the take would count them as killed */
     static void inject(ServerLevel level, ReplayWorldSnapshot snapshot, boolean keepMobs) {
-        Injector injector = injector(level);
+        HolderLookup.RegistryLookup<Biome> biomes = level.registryAccess().lookupOrThrow(Registries.BIOME);
+        Holder<Biome> fallbackBiome = biomes.getOrThrow(Biomes.PLAINS);
+        Map<Holder<Biome>, Holder<Biome>> biomeMapping = new HashMap<>();
+        ThreadedLevelLightEngine lightEngine = level.getChunkSource().getLightEngine();
+
+        // Asked for one by one, each empty chunk is waited for until several threads have passed it on to each other.
+        // Asked for all at once, they are made side by side
+        for (ReplayWorldSnapshot.Chunk captured : snapshot.chunks()) {
+            level.getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.UNKNOWN,
+                new net.minecraft.world.level.ChunkPos(captured.x(), captured.z()), 0);
+        }
 
         // One broken chunk or entity must not stop the rest of the world from being exported
         int failedChunks = 0;
+        java.util.List<LevelChunk> chunks = new java.util.ArrayList<>();
         for (ReplayWorldSnapshot.Chunk captured : snapshot.chunks()) {
             try {
-                injector.put(captured);
+                chunks.add(injectBlocks(level, captured, biomes, fallbackBiome, biomeMapping, lightEngine));
             } catch (RuntimeException e) {
                 if (failedChunks++ == 0) {
                     Flashback.LOGGER.error("Unable to export chunk {} {}", captured.x(), captured.z(), e);
                 }
             }
         }
+        // Each looks at the blocks of its own chunk only, and nothing changes them meanwhile
+        chunks.parallelStream().forEach(chunk -> {
+            try {
+                findSurface(chunk);
+            } catch (RuntimeException e) {
+                Flashback.LOGGER.error("Unable to find the surface of chunk {}", chunk.getPos(), e);
+            }
+        });
+        for (LevelChunk chunk : chunks) light(level, chunk, lightEngine);
         if (failedChunks > 0) {
             Flashback.LOGGER.warn("{} chunks could not be exported", failedChunks);
         }
@@ -410,9 +434,9 @@ public class ReplayWorldExporter {
         }
     }
 
-    private static void injectChunk(ServerLevel level, ReplayWorldSnapshot.Chunk captured, HolderLookup.RegistryLookup<Biome> biomes,
-                                    Holder<Biome> fallbackBiome, Map<Holder<Biome>, Holder<Biome>> biomeMapping,
-                                    ThreadedLevelLightEngine lightEngine) {
+    private static LevelChunk injectBlocks(ServerLevel level, ReplayWorldSnapshot.Chunk captured, HolderLookup.RegistryLookup<Biome> biomes,
+                                           Holder<Biome> fallbackBiome, Map<Holder<Biome>, Holder<Biome>> biomeMapping,
+                                           ThreadedLevelLightEngine lightEngine) {
         LevelChunk chunk = level.getChunk(captured.x(), captured.z());
         LevelChunkSection[] sections = chunk.getSections();
 
@@ -457,8 +481,16 @@ public class ReplayWorldExporter {
             }
         }
 
+        return chunk;
+    }
+
+    /** Any thread, while nothing changes the blocks of the chunk. */
+    private static void findSurface(LevelChunk chunk) {
         Heightmap.primeHeightmaps(chunk, ChunkStatus.FULL.heightmapsAfter());
         chunk.initializeLightSources();
+    }
+
+    private static void light(ServerLevel level, LevelChunk chunk, ThreadedLevelLightEngine lightEngine) {
         lightEngine.lightChunk(chunk, false).thenRunAsync(() -> {
             // Only when somebody already sees the place empty
             for (ServerPlayer player : level.players()) {

@@ -640,6 +640,7 @@ public class ReplayServer extends IntegratedServer {
     public void goToReplayTick(int tick) {
         this.pendingGapTick = -1;
         this.jumpToTick = tick;
+        LockSupport.unpark(this.getRunningThread()); // It may be asleep until its next tick
     }
 
     public float getDesiredTickRate(boolean manual) {
@@ -1056,7 +1057,7 @@ public class ReplayServer extends IntegratedServer {
             TreeMap<Integer, PlayableChunk> recording = new TreeMap<>(this.playableChunksByStart);
             var registries = this.registryAccess();
             var codec = this.gamePacketCodec;
-            this.recordedTerrain = java.util.concurrent.CompletableFuture.supplyAsync(() -> RecordedTerrain.read(recording, registries, codec));
+            this.recordedTerrain = java.util.concurrent.CompletableFuture.supplyAsync(() -> RecordedTerrain.of(recording, registries, codec));
         }
         return this.recordedTerrain;
     }

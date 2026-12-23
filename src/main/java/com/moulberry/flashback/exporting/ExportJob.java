@@ -482,10 +482,16 @@ public class ExportJob {
                 additionalDummyFrames = Math.max(this.extraDummyFrames, 20);
             }
             int lastVisibleSections = -1;
+            boolean settleAgain = false, settledAgain = false;
             while (mc.gui.overlay() != null || mc.gui.screen() != null || additionalDummyFrames > 0) {
                 boolean overlayOrScreen = mc.gui.overlay() != null || mc.gui.screen() != null;
                 if (overlayOrScreen) {
                     this.runClientTick(frozen);
+                    if (segmentChanged && !settledAgain) {
+                        // The game is being set up for another recording and puts the camera into the character when it is done
+                        settleAgain = true;
+                        additionalDummyFrames = Math.max(additionalDummyFrames, 20);
+                    }
                 }
                 if (additionalDummyFrames > 0) {
                     additionalDummyFrames -= 1;
@@ -496,6 +502,13 @@ public class ExportJob {
                     int visibleSections = mc.levelRenderer.visibleSections().size();
                     if (visibleSections != lastVisibleSections || !mc.levelRenderer.hasRenderedAllSections()) {
                         lastVisibleSections = visibleSections;
+                        additionalDummyFrames = Math.max(additionalDummyFrames, 20);
+                    }
+                    // Nothing at all to see: the chunks are still on their way, and only a client tick takes them in.
+                    // A camera that really looks at an empty sky gives up after 3 seconds
+                    if (visibleSections == 0 && !settledAgain && System.currentTimeMillis() - pauseScreenStart < 3000) {
+                        this.runClientTick(frozen);
+                        settleAgain = true;
                         additionalDummyFrames = Math.max(additionalDummyFrames, 20);
                     }
                 }
@@ -535,6 +548,15 @@ public class ExportJob {
                 timer.realtimeDeltaTicks = deltaTicksFloat;
                 timer.deltaTickResidual = (float) partialClientTick;
                 timer.pausedDeltaTickResidual = (float) partialClientTick;
+
+                if (settleAgain && !settledAgain && additionalDummyFrames <= 1 && mc.gui.overlay() == null && mc.gui.screen() == null) {
+                    // The terrain is here now, so are the entities in it: put them and the camera where they belong
+                    settledAgain = true;
+                    additionalDummyFrames = 20;
+                    this.waitForNextSegment(replayServer, targetServerTick, frozen);
+                    AccurateEntityPositionHandler.apply(mc.level, timer);
+                    this.settings.editorState().applyKeyframes(new MinecraftKeyframeHandler(mc), (float)(this.settings.startTick() + currentTickDouble));
+                }
             }
 
             settleTimeNanos += System.nanoTime() - settleStart;

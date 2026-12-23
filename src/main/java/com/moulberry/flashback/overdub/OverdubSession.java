@@ -576,6 +576,7 @@ public final class OverdubSession {
                     context = null;
                     stage = Stage.IDLE;
                     lap("returning to the replay");
+                    throwingAway = null;
                     deleteTemporaryWorld(active.worldFolder);
                 }
             } else if (stage == Stage.RECORDING && (OverdubRecorder.isAtLimit()
@@ -925,12 +926,20 @@ public final class OverdubSession {
      */
     private static @Nullable Context openOnNextTick = null;
 
+    // The world of a take that is over: saved or cancelled, nothing in it is needed any more
+    private static volatile net.minecraft.server.@Nullable MinecraftServer throwingAway;
+
+    public static boolean isThrowingAway(net.minecraft.server.MinecraftServer server) {
+        return server != null && server == throwingAway;
+    }
+
     private static void openPendingReplay() {
         Context active = openOnNextTick;
         if (active == null) return;
         openOnNextTick = null;
         if (context != active || stage != Stage.RETURNING) return;
         try {
+            throwingAway = Minecraft.getInstance().getSingleplayerServer();
             Flashback.openReplayWorld(active.replayPath);
         } catch (Exception e) {
             fail(e);
@@ -966,6 +975,7 @@ public final class OverdubSession {
 
     private static void fail(Throwable error) {
         Flashback.LOGGER.error("Overdub session failed", error);
+        throwingAway = null; // Its world may stay now
         Throwable cause = error;
         while (cause.getCause() != null) cause = cause.getCause();
         lastError = cause.getMessage() == null ? cause.toString() : cause.getMessage();

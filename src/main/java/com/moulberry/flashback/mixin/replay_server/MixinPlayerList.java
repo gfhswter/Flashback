@@ -30,6 +30,12 @@ public class MixinPlayerList {
         return !(this.server instanceof ReplayServer) && !com.moulberry.flashback.scene.Actor.isJoining();
     }
 
+    // Each player of a recording would write the list of all known names to the disk again
+    @WrapWithCondition(method = "placeNewPlayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/players/UserNameToIdResolver;add(Lnet/minecraft/server/players/NameAndId;)V"))
+    public boolean placeNewPlayer_rememberName(net.minecraft.server.players.UserNameToIdResolver instance, net.minecraft.server.players.NameAndId nameAndId) {
+        return !(this.server instanceof ReplayServer);
+    }
+
     // Actors of a live scene come and go without a message in the chat, it would be in the film
     @WrapWithCondition(method = "placeNewPlayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/players/PlayerList;broadcastSystemMessage(Lnet/minecraft/network/chat/Component;Z)V"))
     public boolean placeNewPlayer_joinMessage(PlayerList instance, net.minecraft.network.chat.Component message, boolean overlay) {

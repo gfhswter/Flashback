@@ -18,7 +18,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * class waits for that lock while keeping the class to itself. If Mixin, under its lock, needs that very class for its own
  * work, both wait forever. So what Mixin works with comes first in the list, up to an empty line, and is loaded before
  * there is any other thread. Only classes Mixin never loads itself are left to the threads: it reads those of the game as
- * bytes.
+ * bytes. The last one of the first part has a mixin that uses MixinExtras, which sets itself up at the first of those.
+ *
+ * <p>The game waits until the threads are done, so that nothing else is in the middle of anything meanwhile. When it went
+ * on beside them the start was half a second shorter still, but about one in 170 stopped for good, right after MixinExtras
+ * had begun to set itself up in one of the threads.
  *
  * <p>The list is what a start and two opened replays loaded; the first part is what was loaded with Mixin's lock held. A
  * name that isn't there any more is skipped, and the game works the same without any of it.
@@ -52,6 +56,7 @@ public final class Preload implements PreLaunchEntrypoint {
 
         List<String> ahead = names.subList(usedByMixin + 1, names.size());
         AtomicInteger next = new AtomicInteger();
+        Thread[] started = new Thread[threads];
         for (int i = 0; i < threads; i++) {
             Thread thread = new Thread(() -> {
                 for (int index; (index = next.getAndIncrement()) < ahead.size(); ) {
@@ -60,6 +65,14 @@ public final class Preload implements PreLaunchEntrypoint {
             }, "Flashback preload " + i);
             thread.setDaemon(true);
             thread.start();
+            started[i] = thread;
+        }
+        try {
+            for (Thread thread : started) {
+                thread.join();
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
         }
     }
 

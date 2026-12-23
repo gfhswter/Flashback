@@ -28,13 +28,16 @@ import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
 /**
  * Which terrain a recording has anywhere in it, not only what is loaded at one tick: the cached level chunk for every
- * place and every time it was sent. Made once by reading through the recording's files, without playing them. A take
+ * place and every time it was sent. It never changes once made. Made once by reading through the recording's files, without playing them. A take
  * uses it to go on where the terrain of its moment ends.
  */
 public final class RecordedTerrain {
@@ -45,8 +48,35 @@ public final class RecordedTerrain {
 
     private RecordedTerrain() {}
 
+    /** One file of a recording: another recording, or the same one written again, isn't equal. */
+    private record Part(int start, int segment, String recording, String file, long size, long written) {}
+
+    private record Known(List<Part> parts, RecordedTerrain terrain) {}
+
+    // The replay is opened again after every take, and it is the same recording then
+    private static volatile @Nullable Known last;
+
     /** Any thread. */
-    static RecordedTerrain read(TreeMap<Integer, PlayableChunk> recording, RegistryAccess registryAccess,
+    static RecordedTerrain of(TreeMap<Integer, PlayableChunk> recording, RegistryAccess registryAccess,
+                              StreamCodec<ByteBuf, Packet<? super ClientGamePacketListener>> codec) {
+        List<Part> parts = new ArrayList<>();
+        try {
+            for (Map.Entry<Integer, PlayableChunk> entry : recording.entrySet()) {
+                Path file = entry.getValue().path;
+                parts.add(new Part(entry.getKey(), entry.getValue().segment, file.getFileSystem().toString(), file.toString(),
+                    Files.size(file), Files.getLastModifiedTime(file).toMillis()));
+            }
+        } catch (Exception exception) {
+            return read(recording, registryAccess, codec);
+        }
+        Known known = last;
+        if (known != null && known.parts.equals(parts)) return known.terrain;
+        RecordedTerrain terrain = read(recording, registryAccess, codec);
+        last = new Known(List.copyOf(parts), terrain);
+        return terrain;
+    }
+
+    private static RecordedTerrain read(TreeMap<Integer, PlayableChunk> recording, RegistryAccess registryAccess,
                                 StreamCodec<ByteBuf, Packet<? super ClientGamePacketListener>> codec) {
         long started = System.nanoTime();
         Reading reading = new Reading(registryAccess, codec);

@@ -612,7 +612,7 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
             }
             chunk.setLightCorrect(true);
         } else {
-            this.applyLightData(levelLightEngine, x, z, lightData);
+            this.applyLightData(levelLightEngine, x, z, chunk, lightData); // Its light sources came with the blocks
         }
 
         this.replayServer.buildLayer().chunkReplaced(this.level(), chunk);
@@ -639,7 +639,7 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
         }
     }
 
-    private void applyLightData(LevelLightEngine levelLightEngine, int x, int z, ClientboundLightUpdatePacketData clientboundLightUpdatePacketData) {
+    private void applyLightData(LevelLightEngine levelLightEngine, int x, int z, LevelChunk chunkAccess, ClientboundLightUpdatePacketData clientboundLightUpdatePacketData) {
         // Flashback 3.0: as a client does. Without it, sections that are empty in the recording start out pitch black
         // when something is built in them (a build clip or a take high above the ground)
         levelLightEngine.setLightEnabled(new ChunkPos(x, z), true);
@@ -657,9 +657,6 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
 
         // The light thread mustn't ask for the chunk itself: it waits for the server thread then, and once the replay is
         // closed nobody answers. It would wait for good and keep the whole server with its world in memory.
-        // It mustn't read the blocks either: the next packet can be replacing them already
-        LevelChunk chunkAccess = this.level().getChunk(x, z);
-        chunkAccess.initializeLightSources();
         ((ThreadedLevelLightEngineExt)levelLightEngine).flashback$submitPost(x, z, () -> {
             // Runs later: leaving a take or closing the replay can remove the level before that
             if (this.level() == null) return;
@@ -1561,7 +1558,9 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
         LevelChunk chunk = this.level().getChunk(x, z);
 
         var lightData = clientboundLightUpdatePacket.getLightData();
-        this.applyLightData(levelLightEngine, x, z, lightData);
+        // The light thread mustn't read the blocks for this: the next packet can be replacing them already
+        chunk.initializeLightSources();
+        this.applyLightData(levelLightEngine, x, z, chunk, lightData);
 
         chunk.markUnsaved();
     }
