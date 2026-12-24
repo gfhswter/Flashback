@@ -29,6 +29,7 @@ import com.moulberry.flashback.visuals.FilmTerrain;
 import com.moulberry.flashback.visuals.AccurateEntityPositionHandler;
 import com.moulberry.flashback.visuals.FlashbackDrawBuffer;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.screens.LoadingOverlay;
 import net.minecraft.client.gui.font.TextRenderable;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
@@ -181,6 +182,13 @@ public class ExportJob {
         return this.settings;
     }
 
+    /** The replay is gone in the middle of the export, and the tick it waits for will never come. */
+    private static final class ReplayEndedException extends RuntimeException {
+        private ReplayEndedException(int tick) {
+            super("The replay ended while the export waited for tick " + tick);
+        }
+    }
+
     private record TempFileInfo(String name, Path file, Path folder) {}
 
     public void run() {
@@ -258,6 +266,10 @@ public class ExportJob {
                 ExportDoneWindow.addFinishedExportEntry(new ExportDoneWindow.FinishedExportEntry(this.settings, outputLocation, errorMovingToOutput, this.firstFrame, duration, size));
                 this.firstFrame = null;
             } catch (IOException ignored) {}
+        } catch (ReplayEndedException e) {
+            // Nothing of the film is kept, and the exports that were to follow have no replay either
+            Flashback.LOGGER.error("Export failed, no file was made: {}", this.settings.output(), e);
+            ExportJobQueue.drainingQueue = false;
         } catch (IOException e) {
             throw new RuntimeException(e);
         } finally {
@@ -485,12 +497,12 @@ public class ExportJob {
             }
             int lastVisibleSections = -1;
             boolean settleAgain = false, settledAgain = false;
-            while (mc.gui.overlay() != null || mc.gui.screen() != null || additionalDummyFrames > 0) {
-                boolean overlayOrScreen = mc.gui.overlay() != null || mc.gui.screen() != null;
+            while (mc.gui.overlay() != null || mc.gui.screen() != null || additionalDummyFrames > 0 || this.waitsForPacks(warmUp, pauseScreenStart)) {
+                boolean overlayOrScreen = mc.gui.overlay() != null || mc.gui.screen() != null || this.waitsForPacks(warmUp, pauseScreenStart);
                 if (overlayOrScreen) {
                     replayServer.tickRightAway = true;
                     this.runClientTick(frozen);
-                    if (segmentChanged && !settledAgain) {
+                    if ((segmentChanged || warmUp) && !settledAgain) {
                         // The game is being set up for another recording and puts the camera into the character when it is done
                         settleAgain = true;
                         additionalDummyFrames = Math.max(additionalDummyFrames, 20);
@@ -537,10 +549,11 @@ public class ExportJob {
                     if (pauseScreenStart > currentTime) {
                         pauseScreenStart = currentTime;
                     }
-                    if (currentTime - pauseScreenStart > 5000) {
+                    if (currentTime - pauseScreenStart > 5000 && mc.gui.screen() != null) {
                         mc.gui.setScreen(null);
                     }
-                    if (currentTime - pauseScreenStart > 15000) {
+                    // Packs that are taken away while they load would never be done, and no other could be loaded after them
+                    if (currentTime - pauseScreenStart > (mc.gui.overlay() instanceof LoadingOverlay ? 180_000 : 15_000)) {
                         mc.gui.setOverlay(null);
                     }
                 }
@@ -558,7 +571,9 @@ public class ExportJob {
                     // The terrain is here now, so are the entities in it: put them and the camera where they belong
                     settledAgain = true;
                     additionalDummyFrames = 20;
-                    this.waitForNextSegment(replayServer, targetServerTick, frozen);
+                    if (segmentChanged) {
+                        this.waitForNextSegment(replayServer, targetServerTick, frozen);
+                    }
                     AccurateEntityPositionHandler.apply(mc.level, timer);
                     this.settings.editorState().applyKeyframes(new MinecraftKeyframeHandler(mc), (float)(this.settings.startTick() + currentTickDouble));
                 }
@@ -763,6 +778,14 @@ public class ExportJob {
 
         if (replayServer.getReplayTick() != this.settings.startTick()) {
             int currentTick = Math.max(0, this.settings.startTick() - 40);
+            // Not from the recording before: the game would only be set up for this one while the film already starts
+            var segments = replayServer.getSegments();
+            if (segments.size() > 1) {
+                int shown = replayServer.getSegmentShownAt(this.settings.startTick());
+                if (shown > 0) {
+                    currentTick = Math.max(currentTick, segments.get(shown).startTick() + 1);
+                }
+            }
 
             // Ensure replay server is paused at currentTick
             this.setServerTickAndWait(replayServer, currentTick, true);
@@ -835,6 +858,11 @@ public class ExportJob {
         }
     }
 
+    /** The film doesn't start before the packs of the servers are there, but not for ever: one may be stuck. */
+    private boolean waitsForPacks(boolean warmUp, long since) {
+        return warmUp && System.currentTimeMillis() - since < 60_000 && com.moulberry.flashback.packs.ReplayPacks.isLoading();
+    }
+
     private int waitingAtTick = -1;
 
     /**
@@ -878,8 +906,16 @@ public class ExportJob {
             LockSupport.unpark(replayServer.getRunningThread());
 
             while (!this.finishedServerTick.compareAndExchange(true, false)) {
+                checkReplayGoesOn(replayServer, targetTick);
                 LockSupport.parkNanos("waiting for server thread", 100000L);
             }
+        }
+    }
+
+    /** After a crash of the server it only counts as stopped, the game reports the crash once the export is out of the way. */
+    private static void checkReplayGoesOn(ReplayServer replayServer, int tick) {
+        if (replayServer == null || !replayServer.isRunning() || replayServer.isStopped()) {
+            throw new ReplayEndedException(tick);
         }
     }
 
@@ -898,6 +934,7 @@ public class ExportJob {
         this.updateSoundSource(minecraft);
 
         this.updateClientFreeze(frozen);
+        checkReplayGoesOn(Flashback.getReplayServer(), this.settings.startTick() + (int) this.currentTickDouble);
     }
 
     private void updateSoundSource(Minecraft minecraft) {

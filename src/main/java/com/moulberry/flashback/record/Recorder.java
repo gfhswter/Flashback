@@ -966,6 +966,8 @@ public class Recorder {
         // Resource packs
         configurationPackets.add(new ClientboundResourcePackPopPacket(Optional.empty()));
         for (ServerPackManager.ServerPackData pack : minecraft.getDownloadedPackSource().manager.packs) {
+            // A take in a project: the packs of its other recordings are loaded too
+            if (Flashback.isInReplay() && !com.moulberry.flashback.packs.ReplayPacks.isCurrent(pack.id)) continue;
             configurationPackets.add(new ClientboundResourcePackPushPacket(pack.id, pack.url.toString(), pack.hash == null ? "" : pack.hash.toString(),
                 true, Optional.empty()));
         }

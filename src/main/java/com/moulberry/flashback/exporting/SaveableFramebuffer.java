@@ -48,6 +48,8 @@ public class SaveableFramebuffer implements AutoCloseable {
 
         CommandEncoder commandEncoder = RenderSystem.getDevice().createCommandEncoder();
         Runnable runnable = () -> {
+            // The export was stopped while the picture was on its way, nobody waits for it anymore
+            if (this.pbo == null) return;
             try (GpuBufferSlice.MappedView mappedView = this.pbo.map(true, false)) {
                 this.downloaded = new ImageFrame(MemoryUtil.memAddress(mappedView.data()), width, height, format);
             }

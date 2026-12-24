@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.network.protocol.PacketUtils;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.common.ClientboundResourcePackPopPacket;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
@@ -42,11 +43,19 @@ public abstract class MixinClientCommonPacketListenerImpl {
             UUID uuid = clientboundResourcePackPushPacket.id();
             URL uRL = parseResourcePackUrl(clientboundResourcePackPushPacket.url());
             if (uRL != null) {
-                String string = clientboundResourcePackPushPacket.hash();
-                this.minecraft.getDownloadedPackSource().allowServerPacks();
-                this.minecraft.getDownloadedPackSource().pushPack(uuid, uRL, string);
+                com.moulberry.flashback.packs.ReplayPacks.push(uuid, uRL, clientboundResourcePackPushPacket.hash(), clientboundResourcePackPushPacket.required());
             }
 
+            ci.cancel();
+        }
+    }
+
+    /** The packs of a replay stay loaded, only which of them is shown changes. */
+    @Inject(method = "handleResourcePackPop", at = @At("HEAD"), cancellable = true)
+    public void handleResourcePackPop(ClientboundResourcePackPopPacket packet, CallbackInfo ci) {
+        if (Flashback.isInReplay()) {
+            PacketUtils.ensureRunningOnSameThread(packet, (ClientCommonPacketListenerImpl)(Object)this, this.minecraft.packetProcessor());
+            com.moulberry.flashback.packs.ReplayPacks.pop(packet.id().orElse(null));
             ci.cancel();
         }
     }

@@ -88,7 +88,7 @@ public final class LiveCuts {
         java.util.TreeSet<Integer> ticks = new java.util.TreeSet<>();
         long stamp = editorState.acquireRead();
         try {
-            for (KeyframeTrack track : editorState.getCurrentScene(stamp).keyframeTracks) {
+            for (KeyframeTrack track : editorState.playedTracks(editorState.getCurrentScene(stamp))) {
                 for (int tick : track.keyframesByTick.keySet()) {
                     if (!ticks.contains(tick) && isCut(editorState, stamp, tick)) ticks.add(tick);
                 }
@@ -100,7 +100,7 @@ public final class LiveCuts {
     }
 
     private static boolean isCut(EditorState editorState, long stamp, int tick) {
-        for (KeyframeTrack track : editorState.getCurrentScene(stamp).keyframeTracks) {
+        for (KeyframeTrack track : editorState.playedTracks(editorState.getCurrentScene(stamp))) {
             if (!track.enabled || !track.keyframesByTick.containsKey(tick)) continue;
             KeyframeType<?> type = track.keyframeType;
             if (type == SpectateKeyframeType.INSTANCE) return true;

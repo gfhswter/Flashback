@@ -35,6 +35,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.progress.LevelLoadListener;
 import net.minecraft.util.Util;
 import net.minecraft.client.*;
+import net.minecraft.client.gui.screens.LoadingOverlay;
 import net.minecraft.client.gui.screens.Overlay;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -319,6 +320,19 @@ public abstract class MixinMinecraft extends ReentrantBlockableEventLoop<Runnabl
         }
     }
 
+    /**
+     * What waits for the main thread is thrown away here, also the steps of a resource pack that is being loaded. It would
+     * never be done, with its loading screen over the menu for good, and the next replay would wait for it forever.
+     */
+    @Inject(method = "disconnect(Lnet/minecraft/client/gui/screens/Screen;ZZ)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/Minecraft;dropAllTasks()V"))
+    public void disconnectFinishPacks(Screen screen, boolean isTransferring, boolean stopSounds, CallbackInfo ci) {
+        if (Flashback.isInReplay() && this.gui.overlay() instanceof LoadingOverlay overlay && !overlay.reload.isDone()) {
+            long until = System.nanoTime() + 60_000_000_000L;
+            ((Minecraft) (Object) this).managedBlock(() -> overlay.reload.isDone() || System.nanoTime() > until);
+        }
+    }
+
     @Inject(method = "disconnect(Lnet/minecraft/client/gui/screens/Screen;ZZ)V", at = @At("RETURN"))
     public void disconnectReturn(Screen screen, boolean bl, boolean bl2, CallbackInfo ci) {
         Flashback.updateIsInReplay();
@@ -335,6 +349,13 @@ public abstract class MixinMinecraft extends ReentrantBlockableEventLoop<Runnabl
             } else if (Flashback.EXPORT_JOB == null) {
                 Flashback.EXPORT_JOB = new ExportJob(ExportJobQueue.queuedJobs.removeFirst());
             }
+        }
+
+        if (Flashback.EXPORT_JOB != null && Flashback.getReplayServer() == null) {
+            // The replay ended before its export began: without it the export would stay in line for good
+            Flashback.LOGGER.error("Export failed, the replay ended before it began: {}", Flashback.EXPORT_JOB.getSettings().output());
+            Flashback.EXPORT_JOB = null;
+            ExportJobQueue.drainingQueue = false;
         }
 
         if (Flashback.EXPORT_JOB != null && !ReplayUI.isActive()) {

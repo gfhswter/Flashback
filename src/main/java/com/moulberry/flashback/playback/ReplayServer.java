@@ -137,6 +137,17 @@ public class ReplayServer extends IntegratedServer {
     public volatile int jumpToTick = -1;
     public volatile boolean replayPaused = true;
     public AtomicBoolean forceApplyKeyframes = new AtomicBoolean(false);
+    /**
+     * For how many more ticks the keyframes are applied once a jump is over. They can be asked for before the replay is
+     * there: in the middle of a server tick, or while the viewer enters the world of another recording. The camera would
+     * stay where it was on the way.
+     */
+    private int keyframesWhenThere = 0;
+    private static final int KEYFRAMES_WHEN_THERE = 5;
+
+    private boolean isOnTheWay() {
+        return this.jumpToTick >= 0 || this.currentTick != this.targetTick || this.isViewerAway();
+    }
     public AtomicBoolean sendFinishedServerTick = new AtomicBoolean(false);
     /**
      * Set by the export while the game is being set up for another recording. That goes on with the ticks of the server,
@@ -199,7 +210,10 @@ public class ReplayServer extends IntegratedServer {
 
     private record RemotePack(UUID id, String url, String hash){}
     private final Map<UUID, RemotePack> oldRemotePacks = new HashMap<>();
-    private final Map<UUID, RemotePack> remotePacks = new HashMap<>();
+    private final Map<UUID, RemotePack> remotePacks = new java.util.LinkedHashMap<>();
+    /** The packs of all the recordings on the timeline: they are loaded together when it is opened, see ReplayPacks. */
+    private java.util.Set<com.moulberry.flashback.packs.ProjectPacks.Sent> projectPacks = null;
+    private boolean packsSwitchedOff = false;
     private final Map<UUID, BossEvent> bossEvents = new HashMap<>();
     private Component tabListHeader = Component.empty();
     private Component tabListFooter = Component.empty();
@@ -627,6 +641,10 @@ public class ReplayServer extends IntegratedServer {
                         serverPlayer.connection.send(new ClientboundResourcePackPushPacket(remotePack.id,
                             remotePack.url, remotePack.hash, true, Optional.empty()));
                     }
+                    otherPacks().forEach(serverPlayer.connection::send);
+                } else {
+                    // Switched off while nobody was there to be told
+                    serverPlayer.connection.send(new ClientboundResourcePackPopPacket(Optional.of(com.moulberry.flashback.packs.ReplayPacks.UNLOAD)));
                 }
 
                 // Tick resource packs to prevent race condition with pack being loaded in between now and tick
@@ -1428,6 +1446,10 @@ public class ReplayServer extends IntegratedServer {
 
         if (this.forceApplyKeyframes.compareAndSet(true, false)) {
             ((MinecraftExt)Minecraft.getInstance()).flashback$applyKeyframes();
+            this.keyframesWhenThere = this.isOnTheWay() ? KEYFRAMES_WHEN_THERE : 0;
+        } else if (this.keyframesWhenThere > 0 && !this.isOnTheWay()) {
+            this.keyframesWhenThere -= 1;
+            ((MinecraftExt)Minecraft.getInstance()).flashback$applyKeyframes();
         }
 
         this.tryFollowLocalPlayer();
@@ -1574,7 +1596,55 @@ public class ReplayServer extends IntegratedServer {
         }
     }
 
+    private java.util.Set<com.moulberry.flashback.packs.ProjectPacks.Sent> projectPacks() {
+        if (this.projectPacks == null) {
+            this.projectPacks = java.util.Set.of();
+            if (this.playbackSources.size() > 1) {
+                long started = System.nanoTime();
+                // The same recording can be on the timeline many times
+                Map<String, Path> chunks = new java.util.LinkedHashMap<>();
+                for (Map.Entry<Integer, PlayableChunk> entry : this.playableChunksByStart.entrySet()) {
+                    PlayableChunk chunk = entry.getValue();
+                    // Looking through what is trimmed away would take long, and nobody sees its packs
+                    if (this.cuts.skip(entry.getKey()) > entry.getKey() + chunk.chunkMeta.duration) continue;
+                    chunks.putIfAbsent(this.playbackSources.get(chunk.segment).metadata().replayIdentifier + "" + chunk.path, chunk.path);
+                }
+                var registries = this.registryAccess();
+                var gameCodec = this.gamePacketCodec;
+                // Each of them is in memory as a whole, so only a few at a time
+                try (var few = new java.util.concurrent.ForkJoinPool(4)) {
+                    this.projectPacks = few.submit(() -> chunks.values().parallelStream()
+                        .map(path -> com.moulberry.flashback.packs.ProjectPacks.in(path, registries, this.configurationPacketCodec, gameCodec))
+                        .flatMap(java.util.Set::stream).collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new))).join();
+                }
+                Flashback.LOGGER.info("Found {} server resource packs in {} parts of the project, took {} ms", this.projectPacks.size(), chunks.size(),
+                    (System.nanoTime() - started) / 1_000_000);
+            }
+        }
+        return this.projectPacks;
+    }
+
+    /** Those of the other recordings, not required: they are only loaded, not shown. */
+    private List<ClientboundResourcePackPushPacket> otherPacks() {
+        List<ClientboundResourcePackPushPacket> packets = new ArrayList<>();
+        for (var pack : projectPacks()) {
+            if (!new RemotePack(pack.id(), pack.url(), pack.hash()).equals(this.remotePacks.get(pack.id()))) {
+                packets.add(new ClientboundResourcePackPushPacket(pack.id(), pack.url(), pack.hash(), false, Optional.empty()));
+            }
+        }
+        return packets;
+    }
+
     private void tickResourcePacks(EditorState editorState) {
+        if (this.packsSwitchedOff != editorState.replayVisuals.disableServerResourcePack) {
+            this.packsSwitchedOff = editorState.replayVisuals.disableServerResourcePack;
+            if (this.packsSwitchedOff) {
+                this.oldRemotePacks.clear();
+                this.getPlayerList().broadcastAll(new ClientboundResourcePackPopPacket(Optional.of(com.moulberry.flashback.packs.ReplayPacks.UNLOAD)));
+            } else {
+                otherPacks().forEach(this.getPlayerList()::broadcastAll);
+            }
+        }
         if (this.remotePacks.isEmpty() || editorState.replayVisuals.disableServerResourcePack) {
             if (!this.oldRemotePacks.isEmpty()) {
                 this.oldRemotePacks.clear();
@@ -1603,7 +1673,7 @@ public class ReplayServer extends IntegratedServer {
                 }
             });
         }
-        this.hasServerResourcePack = !this.remotePacks.isEmpty();
+        this.hasServerResourcePack = !this.remotePacks.isEmpty() || this.projectPacks != null && !this.projectPacks.isEmpty();
     }
 
     private void runUpdates(BooleanSupplier booleanSupplier) {

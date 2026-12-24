@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.moulberry.flashback.Flashback;
 import com.moulberry.flashback.ext.ServerConfigurationPacketListenerImplExt;
 import com.moulberry.flashback.ext.ServerGamePacketListenerImplExt;
+import com.moulberry.flashback.playback.ReplayServer;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.configuration.ClientConfigurationPacketListener;
@@ -31,6 +32,9 @@ public abstract class MixinServerGamePacketListenerImpl extends ServerCommonPack
 
     @Shadow
     public ServerPlayer player;
+
+    @Shadow
+    private boolean waitingForSwitchToConfig;
 
     @Shadow
     public abstract void switchToConfig();
@@ -75,6 +79,15 @@ public abstract class MixinServerGamePacketListenerImpl extends ServerCommonPack
             this.connection.setupInboundProtocol(ConfigurationProtocols.SERVERBOUND, configurationHandler);
             ci.cancel();
         }
+    }
+
+    /**
+     * A viewer sent off to be set up for another recording is ticked until its game has answered. That tick may tell it
+     * its health and experience, which can't be sent any more by then: the connection broke, and the replay ended.
+     */
+    @WrapWithCondition(method = "tickPlayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;doTick()V"))
+    private boolean tickPlayer_doTick(ServerPlayer player) {
+        return !this.waitingForSwitchToConfig || !(this.server instanceof ReplayServer);
     }
 
     // Remove player disconnect logging in replays

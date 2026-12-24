@@ -28,6 +28,10 @@ accessible field net/minecraft/client/gui/components/BossHealthOverlay events Lj
 accessible field net/minecraft/client/resources/server/DownloadedPackSource manager Lnet/minecraft/client/resources/server/ServerPackManager;
 accessible field net/minecraft/client/resources/server/ServerPackManager packs Ljava/util/List;
 accessible class net/minecraft/client/resources/server/ServerPackManager$ServerPackData
+accessible class net/minecraft/client/resources/server/ServerPackManager$RemovalReason
+accessible class net/minecraft/client/resources/server/ServerPackManager$ActivationStatus
+accessible field net/minecraft/client/resources/server/ServerPackManager$ServerPackData activationStatus Lnet/minecraft/client/resources/server/ServerPackManager$ActivationStatus;
+accessible field net/minecraft/client/gui/screens/LoadingOverlay reload Lnet/minecraft/server/packs/resources/ReloadInstance;
 accessible field net/minecraft/client/resources/server/ServerPackManager$ServerPackData id Ljava/util/UUID;
 accessible field net/minecraft/client/resources/server/ServerPackManager$ServerPackData url Ljava/net/URL;
 accessible field net/minecraft/client/resources/server/ServerPackManager$ServerPackData hash Lcom/google/common/hash/HashCode;

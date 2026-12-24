@@ -311,10 +311,12 @@ public final class OverdubPlayback {
                 boolean leaves = reference.actorLeavesAfterEnd && !fought.contains(loaded.actorIdentity);
                 boolean actorLeft = ended && (leaves || loaded.actorDeadAtEnd);
                 applyBlocks(loaded, localTick);
-                applyActor(loaded, frame, actorLeft, ended);
+                int played = OverdubTrim.playedFrames(frames, reference.skipTicks, reference.playTicks);
+                OverdubTake.Frame before = sinceStart == 0 || sinceStart > played ? null
+                    : loaded.frameAt(OverdubTrim.frameAt(sinceStart - 1, frames, reference.skipTicks, reference.playTicks));
+                applyActor(loaded, frame, before == null ? null : before.actor(), actorLeft, ended);
                 applyEntities(loaded, frame, takeHidden, ended);
                 syncVehicle(loaded, frame);
-                int played = OverdubTrim.playedFrames(frames, reference.skipTicks, reference.playTicks);
                 collectReactions(loaded, frame, takeHidden, ended ? sinceStart - played : -1);
                 // A taken-over player returns to the recording when the character of the take leaves alive
                 if (reference.replacedPlayer != null && !(ended && leaves && !loaded.actorDeadAtEnd)) {
@@ -678,7 +680,8 @@ public final class OverdubPlayback {
         if (vehicle != null) player.startRiding(vehicle, true, false);
     }
 
-    private void applyActor(LoadedTake loaded, OverdubTake.Frame frame, boolean left, boolean ended) {
+    /** @param before what the character did a tick earlier, null when that wasn't played */
+    private void applyActor(LoadedTake loaded, OverdubTake.Frame frame, OverdubTake.@Nullable ActorFrame before, boolean left, boolean ended) {
         OverdubTake.ActorFrame actor = frame.actor() == null ? null : loaded.tweak.actor(frame.actor());
         if (actor == null) return;
         // The last frame is held after the take. Whatever was in motion in it (a swinging arm, a drawn bow,
@@ -741,6 +744,7 @@ public final class OverdubPlayback {
             if (!player.isUsingItem() || player.getUsedItemHand() != hand(actor.useHand())) player.startUsingItem(hand(actor.useHand()));
         } else if (player.isUsingItem()) player.stopUsingItem();
         FlashbackOverdubAnimation.applyRecorded(player, actor.data());
+        if (before != null) finishSwing(player, before);
         queueAnimation(player, true);
         boolean standIn = !loaded.actorIdentity.equals(loaded.take.actorUuid());
         boolean moved = loaded.lastActorTick != frame.tick(), oneTickOn = loaded.lastActorTick == frame.tick() - 1;
@@ -972,6 +976,19 @@ public final class OverdubPlayback {
             pose.usingItem(), pose.useOffHand(), pose.useItemRemaining(), actor.hurtTime, pose.hurtDuration(), actor.deathTime,
             pose.actorTimelineTick(), pose.actorWalkPosition(), pose.actorWalkSpeed(), pose.actorWalkPreviousSpeed(),
             pose.actorWalkScale(), pose.actorHeadYaw(), pose.actorBodyYaw());
+    }
+
+    /**
+     * The last step of a swing is drawn on the way to the next tick, in which the arm is at rest or strikes again. A take
+     * that wasn't played by someone may not say so there: the arm would snap back from the middle of its way.
+     */
+    private static void finishSwing(LivingEntity entity, OverdubTake.ActorFrame before) {
+        float phase = before.data().getFloatOr("OverdubAttackAnim", 0);
+        if (!before.swinging() || phase <= entity.attackAnim || entity.oAttackAnim != 0) return;
+        InteractionHand hand = hand(before.swingHand());
+        if (entity.swinging && entity.swingingArm != hand) return;
+        entity.oAttackAnim = phase;
+        entity.swingingArm = hand;
     }
 
     private int allocateEntityId() {

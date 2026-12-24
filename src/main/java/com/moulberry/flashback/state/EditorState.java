@@ -260,6 +260,7 @@ public class EditorState {
             unlock = true;
         }
         try {
+            List<KeyframeTrack> keyframeTracks = this.playedTracks(this.currentScene());
             // Flashback 3.0: a spectate keyframe holds the camera until the next camera keyframe (and the other way
             // round), so only the one that started most recently drives the camera
             Boolean spectateWins = null;
@@ -267,7 +268,7 @@ public class EditorState {
                 int spectateTick = Integer.MIN_VALUE;
                 int cameraTick = Integer.MIN_VALUE;
                 int floorTick = (int) Math.floor(tick);
-                for (KeyframeTrack keyframeTrack : this.currentScene().keyframeTracks) {
+                for (KeyframeTrack keyframeTrack : keyframeTracks) {
                     if (!keyframeTrack.enabled) {
                         continue;
                     }
@@ -292,7 +293,7 @@ public class EditorState {
             if (keyframeHandler.supportsKeyframeChange(com.moulberry.flashback.keyframe.change.KeyframeChangeTrackEntity.class)) {
                 int trackEntityTick = Integer.MIN_VALUE;
                 int cameraTick = Integer.MIN_VALUE;
-                for (KeyframeTrack keyframeTrack : this.currentScene().keyframeTracks) {
+                for (KeyframeTrack keyframeTrack : keyframeTracks) {
                     if (!keyframeTrack.enabled) {
                         continue;
                     }
@@ -319,7 +320,7 @@ public class EditorState {
                 }
             }
 
-            for (KeyframeTrack keyframeTrack : this.currentScene().keyframeTracks) {
+            for (KeyframeTrack keyframeTrack : keyframeTracks) {
                 // Ignore lines that are disabled
                 if (!keyframeTrack.enabled) {
                     continue;
@@ -402,6 +403,20 @@ public class EditorState {
                 this.sceneLock.unlock(stamp);
             }
         }
+    }
+
+    private transient volatile SceneCameraTracks playedTracks = null;
+
+    /** The tracks without what the shots before and after a cut would do to the camera. Only while the scene is locked. */
+    public List<KeyframeTrack> playedTracks(EditorScene scene) {
+        ReplayServer server = Flashback.getReplayServer();
+        int modCount = this.modCount;
+        SceneCameraTracks played = this.playedTracks;
+        if (played == null || !played.isOf(scene, modCount, server)) {
+            played = SceneCameraTracks.of(scene, modCount, server);
+            this.playedTracks = played;
+        }
+        return played.tracks();
     }
 
     private static boolean isPlainCameraPositionChange(Class<? extends KeyframeChange> clazz) {

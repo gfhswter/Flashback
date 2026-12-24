@@ -106,7 +106,15 @@ public record FlashbackOverdubAnimation(int entityId, UUID entityUuid, boolean a
         ClientPlayNetworking.registerGlobalReceiver(FlashbackActorEntrance.TYPE, (payload, context) -> {
             if (!Flashback.isInReplay()) return;
             updateClientLevel();
-            CLIENT_ENTRANCES.put(payload.entityId(), payload);
+            var replay = Flashback.getReplayServer();
+            Entity entity = clientLevel == null ? null : clientLevel.getEntity(payload.entityId());
+            if (entity != null && replay != null && replay.replayPaused && !Flashback.isExporting()) {
+                // The one client tick of a paused jump is already over, and at the next one this would be out of date
+                payload.apply(entity);
+                CLIENT_ENTRANCES.remove(payload.entityId());
+            } else {
+                CLIENT_ENTRANCES.put(payload.entityId(), payload);
+            }
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             CLIENT_STATES.clear();

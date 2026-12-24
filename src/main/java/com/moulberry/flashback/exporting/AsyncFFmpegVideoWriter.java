@@ -420,27 +420,34 @@ public class AsyncFFmpegVideoWriter implements AutoCloseable, VideoWriter {
         checkEncodeError(null);
     }
 
+    private static void discard(@Nullable java.util.Queue<ImageFrame> frames) {
+        if (frames == null) return;
+        for (ImageFrame frame = frames.poll(); frame != null; frame = frames.poll()) {
+            frame.close();
+        }
+    }
+
     @Override
     public void close() {
         if (!this.started) {
             return;
         }
 
-        if (this.rescaleQueue != null) {
-            for (ImageFrame src : this.rescaleQueue) {
-                src.close();
-            }
-        }
-        for (ImageFrame src : this.encodeQueue) {
-            src.close();
-        }
-
         this.finishRescaleThread.set(true);
-        this.finishEncodeThread.set(true);
+        if (this.rescaleQueue == null) {
+            this.finishEncodeThread.set(true);
+        }
 
+        // Taken out one by one: the threads still work, and a frame that one of them has is not ours to free
+        discard(this.rescaleQueue);
+        discard(this.encodeQueue);
         while (!this.finishedWriting.get()) {
             LockSupport.parkNanos("waiting for encoder thread to finish", 100000L);
+            discard(this.rescaleQueue);
+            discard(this.encodeQueue);
         }
+        discard(this.rescaleQueue);
+        discard(this.encodeQueue);
 
         if (this.reusePictureData != null) {
             for (Long address : this.reusePictureData) {
